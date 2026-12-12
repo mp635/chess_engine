@@ -34,6 +34,10 @@ analysing games and reviewing them move by move. It runs offline on Linux, Windo
 - Legal move generation verified against standard perft test positions
 - Alpha-beta search (PVS) with transposition table, quiescence search, null move, late move reductions,
   futility and late-move pruning, aspiration windows
+- Static exchange evaluation (SEE): losing captures are searched last and skipped in quiescence search
+  (+46 ± 20 Elo against 1.1.0 in an SPRT match, see [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md))
+- Time management with a soft limit (no new iteration) and a hard limit (abort); the soft limit shrinks
+  when the best move is stable and grows when it changes or the score drops (+80 ± 25 Elo in an SPRT match)
 - Evaluation: piece-square tables plus mobility, king safety, pawn structure, bishop pair and rooks on open files
 - Opening book built from the Lichess opening database, weighted toward sound, popular lines
 - Speaks the standard **UCI** protocol, so it also works in other chess apps (En Croissant, Arena, Cute Chess…)
@@ -138,7 +142,7 @@ any UI error or a UI pause over 250 ms.
 
 ## Roadmap
 
-- Search: SEE-based move ordering, transposition-table replacement, time management (each SPRT-tested)
+- Search: countermove and continuation history, TT probe in quiescence search (each SPRT-tested)
 - Tune the evaluation on real game data (Texel tuning)
 - Syzygy endgame tablebases
 - Calibrate the in-app levels against rated opponents (they are estimates today)

@@ -497,7 +497,7 @@ static int tt_hashfull(void) {
 /* ---------------- search ---------------- */
 
 static atomic_int stop_flag;
-static int64_t start_ms, time_limit_ms, node_limit;
+static int64_t start_ms, time_limit_ms, soft_ms, node_limit;
 static int64_t nodes;
 static int seldepth;
 static int pv[MAXPLY + 1][MAXPLY + 1], pv_len[MAXPLY + 1];
@@ -518,11 +518,80 @@ static void check_limits(void) {
         stop_flag = 1;
 }
 
+/* ---------------- static exchange evaluation ---------------- */
+
+static const int see_val[7] = {0, 100, 320, 330, 500, 900, 20000};
+
+/* Square of the least valuable piece of colour c attacking sq on the current board, or -1.
+   Pieces removed from the board by see() are gone, so x-ray attackers behind them are found. */
+static int least_attacker(int sq, int c) {
+    int pd = c == WHITE ? -16 : 16;
+    for (int d = -1; d <= 1; d += 2) {
+        int t = sq + pd + d;
+        if (!(t & 0x88) && board[t] == PIECE(c, PAWN)) return t;
+    }
+    for (int i = 0; i < 8; i++) {
+        int t = sq + knight_d[i];
+        if (!(t & 0x88) && board[t] == PIECE(c, KNIGHT)) return t;
+    }
+    int best = -1, best_v = 1 << 30;
+    for (int i = 0; i < 8; i++) {
+        int d = i < 4 ? bishop_d[i] : rook_d[i - 4];
+        for (int t = sq + d; !(t & 0x88); t += d) {
+            int p = board[t];
+            if (!p) continue;
+            int ty = TYPE(p);
+            if (COLOR(p) == c && (ty == QUEEN || ty == (i < 4 ? BISHOP : ROOK)) && see_val[ty] < best_v) {
+                best = t; best_v = see_val[ty];
+            }
+            break;
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        int t = sq + king_d[i];
+        if (!(t & 0x88) && board[t] == PIECE(c, KING) && best < 0) return t;
+    }
+    return best;
+}
+
+/* Material balance of the capture sequence on the target square of capture m, both sides choosing
+   their least valuable attacker and stopping when continuing would lose (swap algorithm). */
+static int see(int m) {
+    int to = M_TO(m), from = M_FROM(m), gain[40], d = 0, c = side, nrem = 0, rem_sq[40], rem_p[40];
+    int ty = TYPE(board[from]);
+    if (M_FLAGS(m) & F_EP) {
+        int cs = to + (side == WHITE ? -16 : 16);
+        rem_sq[nrem] = cs; rem_p[nrem++] = board[cs]; board[cs] = 0;
+        gain[0] = see_val[PAWN];
+    } else gain[0] = see_val[TYPE(board[to])];
+    rem_sq[nrem] = from; rem_p[nrem++] = board[from]; board[from] = 0;
+    for (;;) {
+        d++;
+        c ^= 1;
+        gain[d] = see_val[ty] - gain[d - 1]; /* if the piece now on the square is taken */
+        if ((-gain[d - 1] > gain[d] ? -gain[d - 1] : gain[d]) < 0 || d >= 38) break;
+        int sq = least_attacker(to, c);
+        if (sq < 0) break;
+        ty = TYPE(board[sq]);
+        rem_sq[nrem] = sq; rem_p[nrem++] = board[sq]; board[sq] = 0;
+    }
+    while (nrem--) board[rem_sq[nrem]] = rem_p[nrem];
+    while (--d) gain[d - 1] = -(-gain[d - 1] > gain[d] ? -gain[d - 1] : gain[d]);
+    return gain[0];
+}
+
+/* Captures that win or keep material. Cheap test first: taking a piece worth at least the attacker. */
+static int good_capture(int m) {
+    int victim = (M_FLAGS(m) & F_EP) ? PAWN : TYPE(board[M_TO(m)]);
+    return see_val[victim] >= see_val[TYPE(board[M_FROM(m)])] || see(m) >= 0;
+}
+
 static int move_score(int m, int tt_move, int ply) {
     if (m == tt_move) return 1 << 30;
     if (M_FLAGS(m) & F_CAP) {
         int victim = (M_FLAGS(m) & F_EP) ? PAWN : TYPE(board[M_TO(m)]);
-        return 1000000 + victim * 10 - TYPE(board[M_FROM(m)]);
+        /* losing captures go after the quiet moves */
+        return (good_capture(m) ? 1000000 : -1000000) + victim * 10 - TYPE(board[M_FROM(m)]);
     }
     if (M_PROMO(m) == QUEEN) return 950000;
     if (m == killers[ply][0]) return 900000;
@@ -552,6 +621,7 @@ static int qsearch(int alpha, int beta, int ply) {
         pick_next(list, scores, n, i);
         int m = list[i], victim = (M_FLAGS(m) & F_EP) ? PAWN : TYPE(board[M_TO(m)]);
         if (!M_PROMO(m) && stand + mg_value[victim - 1] + 200 < alpha) continue; /* delta pruning */
+        if (!M_PROMO(m) && scores[i] < 0) continue; /* losing capture by SEE */
         if (!make_move(m)) continue;
         int score = -qsearch(-beta, -alpha, ply + 1);
         unmake_move();
@@ -807,7 +877,7 @@ static void *think(void *arg) {
     int list[MAXMOVES], n = gen_moves(list, 0), legal = 0;
     for (int i = 0; i < n; i++) if (make_move(list[i])) { legal++; unmake_move(); }
 
-    int lines = opt_multipv, max_depth = go_depth ? go_depth : MAXPLY;
+    int stable = 0, prev_best = 0, prev_score = 0, lines = opt_multipv, max_depth = go_depth ? go_depth : MAXPLY;
     if (opt_limit) {
         /* Weaker play: shallow search plus random noise when choosing among the top lines. */
         lines = 6;
@@ -852,8 +922,12 @@ static void *think(void *arg) {
         }
         n_excluded = 0;
         if (stop_flag) break;
-        /* Not enough time left to finish another iteration. */
-        if (time_limit_ms && now_ms() - start_ms > time_limit_ms / 2) break;
+        /* Stop early when the best move is stable, think longer when it changes or the score drops. */
+        stable = res_move[0] == prev_best ? stable + 1 : 0;
+        int scale = stable >= 4 ? 60 : stable >= 2 ? 85 : stable ? 100 : 140;
+        if (depth > 1 && res_score[0] < prev_score - 30) scale += 40;
+        prev_best = res_move[0]; prev_score = res_score[0];
+        if (soft_ms && now_ms() - start_ms > soft_ms * scale / 100) break;
     }
 
     int best = res_move[0];
@@ -898,15 +972,18 @@ static void cmd_go(const char *line) {
     int64_t t = arg_int(line, side == WHITE ? " wtime " : " btime ");
     int64_t inc = arg_int(line, side == WHITE ? " winc " : " binc ");
     int64_t mtg = arg_int(line, " movestogo ");
-    time_limit_ms = 0;
-    if (movetime) time_limit_ms = movetime > 60 ? movetime - 30 : movetime;
+    time_limit_ms = soft_ms = 0;
+    if (movetime) { time_limit_ms = movetime > 60 ? movetime - 30 : movetime; soft_ms = time_limit_ms / 2; }
     else if (t) {
-        time_limit_ms = t / (mtg ? mtg + 1 : 30) + inc * 3 / 4;
-        if (time_limit_ms > t / 2) time_limit_ms = t / 2;
+        /* soft: no new iteration after it; hard: abort the search */
+        soft_ms = (t / (mtg ? mtg + 1 : 30) + inc * 3 / 4) / 2;
+        time_limit_ms = soft_ms * 5;
+        if (time_limit_ms > t / 3) time_limit_ms = t / 3;
         if (time_limit_ms > 60) time_limit_ms -= 30;
         if (time_limit_ms < 5) time_limit_ms = 5;
+        if (soft_ms > time_limit_ms) soft_ms = time_limit_ms;
     }
-    if (go_infinite) time_limit_ms = 0;
+    if (go_infinite) time_limit_ms = soft_ms = 0;
     stop_flag = 0;
     searching = 1;
     pthread_create(&search_thread, NULL, think, NULL);
@@ -952,7 +1029,7 @@ static void cmd_bench(int depth) {
         set_fen(bench_fens[i]);
         tt_clear();
         memset(history, 0, sizeof history);
-        go_depth = depth; go_infinite = 0; time_limit_ms = 0; node_limit = 0; stop_flag = 0;
+        go_depth = depth; go_infinite = 0; time_limit_ms = soft_ms = 0; node_limit = 0; stop_flag = 0;
         start_ms = now_ms();
         think(NULL);
         total += (uint64_t)nodes;
@@ -1075,6 +1152,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(line, "book")) { stop_search(); book_pick(1); fflush(stdout); }
         else if (!strncmp(line, "bench", 5)) { stop_search(); cmd_bench(atoi(line + 5) > 0 ? atoi(line + 5) : 9); }
         else if (!strcmp(line, "legal")) { stop_search(); cmd_legal(); }
+        else if (!strncmp(line, "see ", 4)) { /* debug: static exchange value of a capture */
+            stop_search();
+            int m = parse_move(line + 4);
+            if (m && (M_FLAGS(m) & F_CAP)) printf("see %d\n", see(m)); else printf("see n/a\n");
+        }
         else if (!strcmp(line, "d")) { stop_search(); cmd_display(); }
         else if (!strcmp(line, "quit")) { stop_search(); return 0; }
         fflush(stdout);
