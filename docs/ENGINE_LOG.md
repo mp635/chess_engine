@@ -114,3 +114,26 @@ Re-based on the time-management version (`k_time`) once that was accepted. SPRT 
 cap without a decision: +2232 =3582 −2186, score 50.3%, Elo +2.0 ± 5.5 (nElo +2.8 ± 7.6), pentanomial
 [275, 967, 1484, 985, 289], LLR −1.49. Any gain is below what 8000 games at 5+0.05 can show; not kept, since it
 adds code for no measured benefit. Bench with it: 575345 (−3% nodes).
+
+## Neural network (NNUE)
+
+### n1: 768 → 128×2 → 1, 2.15M Lichess eval-database positions — rejected
+
+Trained 30 epochs on CPU, about 33 s per epoch. Validation loss 0.0140 and test loss 0.0140; the
+hand-written evaluation scores 0.0235 on the same kind of positions. The engine's integer arithmetic matches
+the trainer exactly, checked on 358 positions. During a search, the incrementally updated hidden layer matched
+a full recount at every evaluation. Speed is about the same as the hand-written evaluation (≈ 950k nodes/s).
+
+SPRT, network vs hand-written evaluation (same binary): **H0 accepted.** 146 games, +25 =9 −112,
+Elo −239 ± 68, LLR −2.29.
+
+Cause, measured on 1,500 positions from this match's own games, labelled by Stockfish at 20k nodes:
+
+| Evaluation | Loss on positions from Kestrel's games |
+|---|---|
+| hand-written | 0.0167 |
+| network n1 | 0.0475 |
+
+The Lichess database holds positions people chose to analyse. Positions met inside a search look different,
+and there the network is three times worse. Next: train on positions from Kestrel's own self-play, labelled by
+Stockfish (`learn.py selfplay`).

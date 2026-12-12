@@ -14,7 +14,7 @@ positions after the games. It never chooses Kestrel's moves.
 | 5. NNUE: C inference + PyTorch trainer | Implemented and tested: engine and trainer agree exactly. Playing strength not yet measured |
 | 6. Candidate vs deployed network (fastchess SPRT) | Planned. `benchmarks/sprt.sh` already does the match part |
 | 7. Safe deployment between games, rollback | Planned |
-| 8. Self-play | Planned |
+| 8. Self-play data (Kestrel vs Kestrel, positions labelled by Stockfish) | Implemented and tested; first large run in progress |
 | 9. Adaptive opening book | Planned |
 | 10. Dashboard, 11. Obsidian export, 12. RL experiments | Planned, in that order |
 
@@ -49,6 +49,7 @@ Kestrel's search depth for its Lichess moves is not stored: the Lichess API does
 python3 training/learn.py collect                  # new finished games of KestrelEngineBot
 python3 training/learn.py analyse --games 20       # needs stockfish in PATH (pacman -S stockfish) and ./kestrel
 python3 training/learn.py import-evals https://database.lichess.org/lichess_db_eval.jsonl.zst --max 2000000 --every 20
+python3 training/learn.py selfplay --games 2000 --workers 4   # Kestrel vs Kestrel, ~100 labelled positions a game
 python3 training/learn.py export --max 1000000     # -> datasets/vN/{train,val,test}.txt + manifest.json
 python3 training/learn.py deployed 1.2.0 --net classical   # after putting a new version on the bot
 python3 training/learn.py status
@@ -80,6 +81,15 @@ python3 training/test_learn.py                     # offline tests
 
   Train, validation and test are split by a hash of the position, so a test position never becomes training
   data in a later version. Each version records its seed, counts and file checksums.
+- **selfplay**: Kestrel plays itself at `--nodes` per move (default 5000), with up to `--workers`
+  games running at once.
+  - Each game starts with `--random-plies` random moves (default 8), and is skipped if Stockfish already sees
+    one side 3 pawns up.
+  - Games are adjudicated once one side is 15 pawns up or mates for 6 plies in a row.
+  - Stockfish labels every position at `--label-nodes` (default 10,000). It never picks Kestrel's moves.
+  - It runs at low priority. About 130 positions a second with 4 workers on a 4-core machine.
+  - `--evalfile` lets Kestrel play with a network, so later networks learn from the positions their
+    predecessor reaches.
 - When two sources label the same position, the deeper search wins. If they differ by more than 0.25 in
   expected score, the position is marked `suspect` and left out of exports.
 
@@ -115,14 +125,14 @@ NEW_OPTS=option.EvalFile=$PWD/RUN_DIR/kestrel.nnue benchmarks/sprt.sh ./kestrel 
 - **check** compares the engine's `eval` command with the same integer arithmetic in Python. It covers 300
   dataset positions and three played games with captures, castling, en passant, promotion and underpromotion.
 
-### First experiment (December 2026, CPU only)
+### First experiment: rejected (December 2026, CPU only)
 
-- **Data:** 3M Lichess eval positions, 2.15M left after filtering. Network: 128 hidden units.
-- **Speed:** about 30 s per epoch on 4 CPU threads.
-- **Hand-written evaluation:** loss 0.0235 on 30,000 validation positions.
-- **Network:** loss 0.0157 at epoch 6, still falling.
-- Whether this makes Kestrel *play* better is decided only by the SPRT match against the hand-written
-  evaluation. That result is recorded in `docs/ENGINE_LOG.md` when it is in.
+- **Data:** 2.15M Lichess eval-database positions. Network: 128 hidden units.
+- **Fit:** after 30 epochs, test loss 0.0140. The hand-written evaluation scores 0.0235.
+- **Match:** it still lost **−239 ± 68 Elo** against the hand-written evaluation.
+- **Why:** on positions from Kestrel's own games, the network's loss is 0.0475 against 0.0167 for the
+  hand-written evaluation. The database positions are not the kind a search meets.
+- **Next:** that is why `selfplay` exists. Details are in `docs/ENGINE_LOG.md`.
 
 ## Known limits
 

@@ -6,6 +6,7 @@ Stockfish-labelled positions from the Lichess evaluation database, and export ve
     learn.py analyse [--stockfish stockfish] [--nodes 500000] [--games N]
     learn.py import-evals FILE_OR_URL [--max N] [--min-depth 20] [--every K]
     learn.py export [--max N] [--seed 1] [--share-own 0.2]
+    learn.py selfplay [--games 100] [--workers 2] [--nodes 5000] [--label-nodes 10000]
     learn.py deployed VERSION [--net NAME]
     learn.py status
 
@@ -364,6 +365,64 @@ def cmd_export(a):
     print(f"dataset v{version}: {taken} positions -> {path}")
 
 
+# ------------------------------------------------------------------------------------------------ selfplay
+_W = {}
+
+
+def _worker_init(a):
+    if hasattr(os, "nice"):
+        os.nice(10)
+    _W["ke"] = chess.engine.SimpleEngine.popen_uci(a.kestrel)
+    opts = {"OwnBook": False, "Hash": 16}
+    if a.evalfile:
+        opts["EvalFile"] = os.path.abspath(a.evalfile)
+    _W["ke"].configure({k: v for k, v in opts.items() if k in _W["ke"].options})
+    _W["sf"] = chess.engine.SimpleEngine.popen_uci(a.stockfish)
+    _W["sf"].configure({"Threads": 1, "Hash": 16})
+    _W["a"] = a
+
+
+def _selfplay_game(seed):
+    """One Kestrel-vs-Kestrel game from a random opening; every quiet position labelled by Stockfish."""
+    a, ke, sf, rng = _W["a"], _W["ke"], _W["sf"], random.Random(seed)
+    board = chess.Board()
+    for _ in range(a.random_plies):  # exploration: a random opening, so games differ
+        moves = list(board.legal_moves)
+        if not moves:
+            return []
+        board.push(rng.choice(moves))
+    out, lopsided = [], 0
+    while not board.is_game_over(claim_draw=True) and board.ply() < 400:
+        info = sf.analyse(board, chess.engine.Limit(nodes=a.label_nodes))
+        cp, mate = score(info, board.turn)
+        best = info["pv"][0].uci() if info.get("pv") else None
+        if board.ply() == a.random_plies and (mate is not None or abs(cp) > 300):
+            return []  # the random opening already decided the game: skip it
+        out.append((board.fen(), cp, mate, best, info.get("depth")))
+        lopsided = lopsided + 1 if mate is not None or abs(cp) > 1500 else 0
+        if lopsided >= 6:  # adjudicated: one side is clearly winning
+            break
+        board.push(ke.play(board, chess.engine.Limit(nodes=a.nodes)).move)
+    return out
+
+
+def cmd_selfplay(a):
+    """Positions from games Kestrel plays against itself, labelled by Stockfish (offline teacher only)."""
+    import multiprocessing as mp
+    con = db()
+    added = games = 0
+    seed0 = int(time.time())
+    with mp.get_context("spawn").Pool(a.workers, _worker_init, (a,)) as pool:
+        for positions in pool.imap_unordered(_selfplay_game, range(seed0, seed0 + a.games)):
+            games += 1
+            for fen, cp, mate, best, depth in positions:
+                added += add_position(con, chess.Board(fen), cp, mate, best, depth, a.label_nodes, "selfplay")
+            con.commit()
+            if games % 20 == 0:
+                print(f"{games} games, {added} new positions", flush=True)
+    print(f"{games} games, {added} new positions")
+
+
 # ------------------------------------------------------------------------------------------------ misc
 def cmd_deployed(a):
     con = db()
@@ -416,10 +475,19 @@ def main(argv=None):
     c = sub.add_parser("deployed")
     c.add_argument("version")
     c.add_argument("--net", default="classical")
+    c = sub.add_parser("selfplay")
+    c.add_argument("--games", type=int, default=100)
+    c.add_argument("--workers", type=int, default=2, help="parallel games; each uses one CPU thread")
+    c.add_argument("--nodes", type=int, default=5000, help="Kestrel's search per move")
+    c.add_argument("--label-nodes", type=int, default=10000, help="Stockfish's search per position label")
+    c.add_argument("--random-plies", type=int, default=8)
+    c.add_argument("--evalfile", help="let Kestrel play with this network (later generations)")
+    c.add_argument("--stockfish", default="stockfish")
+    c.add_argument("--kestrel", default=os.path.join(HERE, "..", "kestrel"))
     sub.add_parser("status")
     a = p.parse_args(argv)
     {"collect": cmd_collect, "analyse": cmd_analyse, "import-evals": cmd_import_evals, "export": cmd_export,
-     "deployed": cmd_deployed, "status": cmd_status}[a.cmd](a)
+     "deployed": cmd_deployed, "selfplay": cmd_selfplay, "status": cmd_status}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -90,6 +90,13 @@ if sf and os.path.exists(ke):
     assert "blunder" in tags[("g2", 7)] or "mistake" in tags[("g2", 7)], tags  # 4... Qd7?? loses the bishop
     assert con.execute("SELECT COUNT(*) FROM games WHERE analysed=1").fetchone()[0] == 2
     print("ok   analyse: Kestrel's moves only, best move = no loss, the queen-pin blunder found")
+    # its own process: self-play workers re-import the main script, which must not be this test
+    import subprocess
+    subprocess.run([sys.executable, learn.__file__, "selfplay", "--games", "2", "--workers", "1", "--nodes", "500",
+                    "--label-nodes", "2000", "--stockfish", sf], check=True)
+    n = con.execute("SELECT COUNT(*) FROM positions WHERE source='selfplay'").fetchone()[0]
+    assert n > 10, n
+    print(f"ok   selfplay: {n} Stockfish-labelled positions from Kestrel's own games")
 else:
     print("skip analyse: no stockfish or ./kestrel")
 
