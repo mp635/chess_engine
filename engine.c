@@ -101,6 +101,77 @@ static uint64_t compute_key(void) {
     return k;
 }
 
+/* ---------------- NNUE evaluation (optional) ----------------
+   768 inputs (own/their piece type x square, seen from each side) -> hidden layer per side -> clipped ReLU -> 1.
+   Weights are integers (training/nnue.py exports them); the hidden layer of each side is kept up to date move by
+   move. Without a network file, the hand-written evaluate() is used. */
+#define NN_IN 768
+#define NN_QA 255
+#define NN_QB 64
+#define NN_SCALE 400
+static int nn_h; /* hidden units per side; 0 = no network loaded */
+static int16_t *nn_ftw, *nn_ftb, *nn_ow, *nn_acc; /* nn_acc: [MAXHIST][2][nn_h], one entry per game ply */
+static int32_t nn_ob;
+static char opt_evalfile[1024];
+
+#define NN_ACC(ply, persp) (nn_acc + ((size_t)(ply) * 2 + (persp)) * nn_h)
+
+static int nn_index(int persp, int pc, int sq) {
+    int s = (sq >> 4) * 8 + (sq & 7), own = COLOR(pc) == persp;
+    if (persp == BLACK) s ^= 56;
+    return ((own ? 0 : 6) + TYPE(pc) - 1) * 64 + s;
+}
+
+static void nn_feature(int ply, int pc, int sq, int sign) {
+    for (int persp = 0; persp < 2; persp++) {
+        int16_t *a = NN_ACC(ply, persp);
+        const int16_t *w = nn_ftw + (size_t)nn_index(persp, pc, sq) * nn_h;
+        if (sign > 0) for (int i = 0; i < nn_h; i++) a[i] += w[i];
+        else for (int i = 0; i < nn_h; i++) a[i] -= w[i];
+    }
+}
+
+static void nn_refresh(int ply) {
+    memcpy(NN_ACC(ply, WHITE), nn_ftb, nn_h * sizeof(int16_t));
+    memcpy(NN_ACC(ply, BLACK), nn_ftb, nn_h * sizeof(int16_t));
+    for (int s = 0; s < 128; s++)
+        if (!(s & 0x88) && board[s]) nn_feature(ply, board[s], s, 1);
+}
+
+static int nn_eval(void) {
+    const int16_t *us = NN_ACC(hply, side), *them = NN_ACC(hply, side ^ 1);
+    int32_t sum = nn_ob;
+    for (int i = 0; i < nn_h; i++) {
+        int a = us[i] < 0 ? 0 : us[i] > NN_QA ? NN_QA : us[i], b = them[i] < 0 ? 0 : them[i] > NN_QA ? NN_QA : them[i];
+        sum += a * nn_ow[i] + b * nn_ow[nn_h + i];
+    }
+    int v = (int)((int64_t)sum * NN_SCALE / (NN_QA * NN_QB));
+    return v > 10000 ? 10000 : v < -10000 ? -10000 : v; /* stay clear of mate scores */
+}
+
+/* File: "KNN1", int32 hidden size, int16 weights[768][h], int16 bias[h], int16 out[2h], int32 out bias (little-endian) */
+static void nn_load(const char *path) {
+    nn_h = 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) { printf("info string no network at %s: hand-written evaluation\n", path); return; }
+    char magic[4];
+    int32_t h = 0;
+    int ok = fread(magic, 1, 4, f) == 4 && !memcmp(magic, "KNN1", 4) && fread(&h, 4, 1, f) == 1 && h > 0 && h <= 4096;
+    if (ok) {
+        free(nn_ftw); free(nn_ftb); free(nn_ow); free(nn_acc);
+        nn_ftw = malloc((size_t)NN_IN * h * 2); nn_ftb = malloc((size_t)h * 2); nn_ow = malloc((size_t)h * 4);
+        nn_acc = malloc((size_t)MAXHIST * 2 * h * 2);
+        ok = nn_ftw && nn_ftb && nn_ow && nn_acc && fread(nn_ftw, 2, (size_t)NN_IN * h, f) == (size_t)NN_IN * h &&
+             fread(nn_ftb, 2, h, f) == (size_t)h && fread(nn_ow, 2, 2 * (size_t)h, f) == 2 * (size_t)h &&
+             fread(&nn_ob, 4, 1, f) == 1 && fgetc(f) == EOF;
+    }
+    fclose(f);
+    if (!ok) { printf("info string bad network file %s: hand-written evaluation\n", path); return; }
+    nn_h = h;
+    nn_refresh(hply);
+    printf("info string network %s, %d hidden units\n", path, h);
+}
+
 static int set_fen(const char *fen) {
     memset(board, 0, sizeof board);
     int r = 7, f = 0;
@@ -134,6 +205,7 @@ static int set_fen(const char *fen) {
     key = compute_key();
     hply = 0;
     hist[0] = key;
+    if (nn_h) nn_refresh(0);
     return 1;
 }
 
@@ -280,6 +352,17 @@ static int make_move(int m) {
     key ^= z_side;
     hist[++hply] = key;
     if (attacked(ksq[side ^ 1], side)) { unmake_move(); return 0; }
+    if (nn_h) { /* new hidden layer = previous one, minus the pieces that left squares, plus the ones that arrived */
+        memcpy(NN_ACC(hply, 0), NN_ACC(hply - 1, 0), 2 * nn_h * sizeof(int16_t));
+        nn_feature(hply, p, f, -1);
+        nn_feature(hply, board[t], t, 1);
+        if (cap) nn_feature(hply, cap, (fl & F_EP) ? t + (side == BLACK ? -16 : 16) : t, -1);
+        if (fl & F_CASTLE) {
+            int rf = t > f ? f + 3 : f - 4, rt = t > f ? f + 1 : f - 1;
+            nn_feature(hply, board[rt], rf, -1);
+            nn_feature(hply, board[rt], rt, 1);
+        }
+    }
     return 1;
 }
 
@@ -292,6 +375,7 @@ static void make_null(void) {
     side ^= 1;
     key ^= z_side;
     hist[++hply] = key;
+    if (nn_h) memcpy(NN_ACC(hply, 0), NN_ACC(hply - 1, 0), 2 * nn_h * sizeof(int16_t));
 }
 
 static void unmake_null(void) {
@@ -387,6 +471,7 @@ static const int attack_weight[7] = {0, 0, 2, 2, 3, 5, 0};
 
 /* Score from the side to move's point of view, in centipawns. */
 static int evaluate(void) {
+    if (nn_h) return nn_eval();
     int mg[2] = {0, 0}, eg[2] = {0, 0}, phase = 0, bishops[2] = {0, 0};
     int pawns[2][8] = {{0}}, lo[2][8], hi[2][8]; /* pawn count, lowest and highest rank per file */
     for (int f = 0; f < 8; f++) lo[0][f] = lo[1][f] = 8, hi[0][f] = hi[1][f] = -1;
@@ -1114,6 +1199,11 @@ static void cmd_setoption(const char *line) {
         snprintf(opt_bookfile, sizeof opt_bookfile, "%s", strcmp(value, "<empty>") ? value : "");
         book_tried = 0;
     }
+    else if (!strncmp(name, "EvalFile", 8)) {
+        snprintf(opt_evalfile, sizeof opt_evalfile, "%s", strcmp(value, "<empty>") ? value : "");
+        if (opt_evalfile[0]) nn_load(opt_evalfile);
+        else { nn_h = 0; printf("info string hand-written evaluation\n"); }
+    }
     else if (!strncmp(name, "Hash", 4)) { opt_hash = atoi(value); if (opt_hash < 1) opt_hash = 1; if (opt_hash > 1024) opt_hash = 1024; tt_alloc(opt_hash); }
 }
 
@@ -1141,6 +1231,7 @@ int main(int argc, char **argv) {
             printf("option name UCI_Elo type spin default 1500 min 400 max 2200\n");
             printf("option name OwnBook type check default true\n");
             printf("option name BookFile type string default <empty>\n");
+            printf("option name EvalFile type string default <empty>\n");
             printf("uciok\n");
         } else if (!strcmp(line, "isready")) printf("readyok\n");
         else if (!strncmp(line, "setoption", 9)) { stop_search(); cmd_setoption(line); }
@@ -1158,6 +1249,7 @@ int main(int argc, char **argv) {
             if (m && (M_FLAGS(m) & F_CAP)) printf("see %d\n", see(m)); else printf("see n/a\n");
         }
         else if (!strcmp(line, "d")) { stop_search(); cmd_display(); }
+        else if (!strcmp(line, "eval")) { stop_search(); printf("eval %d\n", evaluate()); } /* side to move, cp */
         else if (!strcmp(line, "quit")) { stop_search(); return 0; }
         fflush(stdout);
     }

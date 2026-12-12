@@ -107,3 +107,10 @@ SPRT vs SEE baseline: **H1 accepted — kept.** 360 games, +141 =159 −60, scor
 (nElo +116.3 ± 35.9), pentanomial [4, 24, 62, 67, 23], LLR 2.92. No time losses.
 Most of the gain is likely that 1.1.0 aborted many started iterations at its single limit and wasted them.
 Early stop at 360 games: the true gain is likely toward the low end of the interval.
+
+### 6. Countermove heuristic — not kept
+
+Re-based on the time-management version (`k_time`) once that was accepted. SPRT stopped at the 8000-game
+cap without a decision: +2232 =3582 −2186, score 50.3%, Elo +2.0 ± 5.5 (nElo +2.8 ± 7.6), pentanomial
+[275, 967, 1484, 985, 289], LLR −1.49. Any gain is below what 8000 games at 5+0.05 can show; not kept, since it
+adds code for no measured benefit. Bench with it: 575345 (−3% nodes).
