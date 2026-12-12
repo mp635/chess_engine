@@ -24,6 +24,7 @@ import time
 import tkinter as tk
 import traceback
 from tkinter import filedialog, messagebox
+from tkinter import font as tkfont
 
 APP = "Kestrel"
 FROZEN = getattr(sys, "frozen", False)  # running from a PyInstaller bundle
@@ -370,6 +371,74 @@ class Section:
         self.app.cfg["sections"][self.key] = self.open
 
 
+class GlassButton(tk.Label):
+    """A rounded translucent pill under the text, with a lit top rim. A Label, not a Button, so it looks the
+    same on every OS (macOS ignores Button colours)."""
+    # kind -> fill, border, fill on hover, text, text on hover (RGBA over whatever is behind the button)
+    STYLES = {"normal": ((255, 255, 255, 16), (255, 255, 255, 34), (255, 255, 255, 30), TEXT, BRIGHT),
+              "ghost": ((0, 0, 0, 0), (0, 0, 0, 0), (255, 255, 255, 22), MUTED, BRIGHT),
+              "selected": ((124, 178, 236, 46), (124, 178, 236, 96), (124, 178, 236, 60), BRIGHT, BRIGHT),
+              "accent": ((124, 178, 236, 80), (124, 178, 236, 150), (124, 178, 236, 110), BRIGHT, BRIGHT)}
+    _cache = {}
+
+    def __init__(self, parent, text, command, kind="normal", padx=10, pady=5, font=F_BODY):
+        super().__init__(parent, text=text, bg=parent.cget("bg"), font=font, compound="center", bd=0,
+                         highlightthickness=0, padx=0, pady=0, cursor="hand2")
+        self.command, self.kind, self.pad, self.hover = command, kind, (padx, pady), False
+        self.fnt = tkfont.Font(root=self, font=font)
+        self.bind("<Enter>", lambda e: self.set_hover(True))
+        self.bind("<Leave>", lambda e: self.set_hover(False))
+        self.bind("<ButtonRelease-1>", self.release)
+        self.bind("<Configure>", lambda e: self.paint())
+        self.fit()
+
+    def configure(self, cnf=None, **kw):
+        if "command" in kw:
+            self.command = kw.pop("command")
+        r = super().configure(cnf, **kw)
+        if "text" in kw:
+            self.fit()
+        return r
+    config = configure
+
+    def release(self, e):
+        if 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height() and self.command:
+            self.command()
+
+    def set_hover(self, on):
+        self.hover = on
+        self.paint()
+
+    def set_kind(self, kind):
+        if kind != self.kind:
+            self.kind = kind
+            self.paint()
+
+    def fit(self):
+        """Ask for the text's size plus padding; the pill is redrawn to whatever size the layout gives."""
+        self.req = (self.fnt.measure(self.cget("text")) + 2 * self.pad[0],
+                    self.fnt.metrics("linespace") + 2 * self.pad[1])
+        self.paint()
+        super().configure(width=self.req[0], height=self.req[1])  # pixels, since the label has an image
+
+    def paint(self):
+        w, h = max(self.winfo_width(), self.req[0]), max(self.winfo_height(), self.req[1])
+        fill, border, hover_fill, fg, hover_fg = self.STYLES[self.kind]
+        fill = hover_fill if self.hover else fill
+        key = (w, h, fill, border)
+        img = self._cache.get(key)
+        if img is None:
+            k = 4  # drawn 4x larger, then scaled down for smooth edges
+            im = Image.new("RGBA", (w * k, h * k), (0, 0, 0, 0))
+            d, r = ImageDraw.Draw(im), h * k // 2
+            if border[3]:
+                d.rounded_rectangle((0, 0, w * k - 1, h * k - 1), r, fill=(255, 255, 255, 2 * border[3]))  # rim
+                d.rounded_rectangle((0, k, w * k - 1, h * k - 1), r, fill=border)
+            d.rounded_rectangle((k, k, w * k - 1 - k, h * k - 1 - k), r - k, fill=fill)
+            img = self._cache[key] = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS))
+        super().configure(image=img, fg=hover_fg if self.hover else fg)
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -443,14 +512,7 @@ class App:
 
     # ------------------------------------------------------------------------------------------ widgets
     def button(self, parent, text, cmd, kind="normal", **kw):
-        bg = {"normal": RAISED, "accent": ACCENT, "ghost": SURFACE}[kind]
-        fg = {"normal": TEXT, "accent": ON_ACCENT, "ghost": MUTED}[kind]
-        opts = dict(bg=bg, fg=fg, activebackground=HOVER if kind != "accent" else "#9cc6f2",
-                    activeforeground=BRIGHT if kind != "accent" else ON_ACCENT, relief="flat", bd=0,
-                    highlightthickness=0, font=F_BODY, padx=10, pady=5, cursor="hand2")
-        opts.update(kw)
-        b = tk.Button(parent, text=text, command=cmd, **opts)
-        return b
+        return GlassButton(parent, text, cmd, kind, **kw)
 
     def label(self, parent, text="", fg=TEXT, font=F_BODY, bg=SURFACE, **kw):
         return tk.Label(parent, text=text, fg=fg, bg=bg, font=font, **kw)
@@ -466,16 +528,16 @@ class App:
         except tk.TclError:
             pass
         tk.Label(top, text="Kestrel", bg=BG, fg=BRIGHT, font=F_TITLE).pack(side="left", padx=(8, 20))
-        seg = tk.Frame(top, bg=RAISED)
+        seg = tk.Frame(top, bg=BG)
         seg.pack(side="left")
         self.mode_btns = {}
         for val, text in MODES:
-            b = self.button(seg, text, lambda v=val: self.choose_mode(v), padx=12)
-            b.pack(side="left", padx=1, pady=1)
+            b = self.button(seg, text, lambda v=val: self.choose_mode(v), kind="ghost", padx=12)
+            b.pack(side="left", padx=2)
             self.mode_btns[val] = b
         for text, cmd in (("About", self.about_dialog), ("Settings", self.settings_dialog),
                           ("Games", self.history_dialog), ("Export", self.export_menu),
-                          ("Import", self.import_dialog)):
+                          ("Import", self.import_dialog), ("Editor", self.editor_dialog)):
             b = self.button(top, text, cmd, kind="ghost", padx=8)
             b.pack(side="right", padx=1)
             if text == "Export":
@@ -625,7 +687,7 @@ class App:
                 "<End>": lambda e: self.go_end(), "<Up>": lambda e: self.go_start(), "<Down>": lambda e: self.go_end(),
                 "<F11>": lambda e: self.toggle_fullscreen(), "<F1>": lambda e: self.about_dialog(),
                 "<Escape>": lambda e: self.escape(), "<Control-n>": lambda e: self.new_game(),
-                "<Control-o>": lambda e: self.import_dialog(), "<Control-s>": lambda e: self.save_as(),
+                "<Control-o>": lambda e: self.import_dialog(), "<Control-e>": lambda e: self.editor_dialog(), "<Control-s>": lambda e: self.save_as(),
                 "<Control-comma>": lambda e: self.settings_dialog()}
         for k, f in keys.items():
             r.bind(k, f)
@@ -692,7 +754,7 @@ class App:
     def update_mode_ui(self):
         for val, b in self.mode_btns.items():
             on = val == self.mode
-            b.config(bg=ACCENT_DIM if on else RAISED, fg=ACCENT if on else TEXT)
+            b.set_kind("selected" if on else "ghost")
         self.ana_chk.config(state="normal" if self.mode == "analysis" else "disabled")
         for pos in ("top", "bottom"):
             c = self.strips[pos]["clock"]
@@ -1204,13 +1266,13 @@ class App:
             cap = s["cap"]
             cap.delete("all")
             x = 0
-            other = not color  # pieces this side has captured are the opponent's missing ones
+            other = not color  # as on lichess: the pieces this side is up, so set-up positions read right too
             for pt in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN):
-                for _ in range(max(0, START_COUNT[pt] - counts[other][pt])):
-                    sym = chess.Piece(pt, other).symbol()
-                    cap.create_image(x, 11, image=self.small[sym], anchor="w")
+                up = max(0, counts[color][pt] - counts[other][pt])
+                for _ in range(up):
+                    cap.create_image(x, 11, image=self.small[chess.Piece(pt, other).symbol()], anchor="w")
                     x += 11
-                if START_COUNT[pt] - counts[other][pt] > 0:
+                if up:
                     x += 6
             diff = material[color] - material[other]
             if diff > 0:
@@ -1956,6 +2018,212 @@ class App:
         self.button(row, "Cancel", top.destroy, kind="ghost").pack(side="left")
         txt.focus_set()
 
+    def editor_dialog(self):
+        """Board editor, as on lichess: place pieces, choose side to move and castling, then analyse."""
+        top = self.dialog("Board editor", 720, 560)
+        S = 52
+        pos = self.cur.copy(stack=False)
+        state = {"tool": "move", "flip": self.flip, "held": None}  # tool: "move", "erase" or a piece symbol
+        light_sq, dark_sq = ("#%02x%02x%02x" % c for c in BOARDS.get(self.cfg["board"], BOARDS["Slate"]))
+        imgs = {k: ImageTk.PhotoImage(v.resize((S, S), Image.LANCZOS)) for k, v in self.piece_src.items()}
+        tiles = {k: ImageTk.PhotoImage(v.resize((38, 38), Image.LANCZOS)) for k, v in self.piece_src.items()}
+        top._imgs = (imgs, tiles)  # keep the images alive with the window
+
+        main = tk.Frame(top, bg=SURFACE)
+        main.pack(fill="both", expand=True, padx=16, pady=(16, 8))
+        cv = tk.Canvas(main, width=8 * S, height=8 * S, bg=SURFACE, highlightthickness=0, cursor="hand2")
+        cv.pack(side="left", anchor="n")
+        side = tk.Frame(main, bg=SURFACE)
+        side.pack(side="left", fill="y", padx=(16, 0))
+
+        def sq_at(x, y):
+            f, r = x // S, 7 - y // S
+            if not (0 <= f < 8 and 0 <= r < 8):
+                return None
+            return chess.square(7 - f, 7 - r) if state["flip"] else chess.square(f, r)
+
+        def xy(sq):
+            f, r = chess.square_file(sq), chess.square_rank(sq)
+            return ((7 - f) * S, r * S) if state["flip"] else (f * S, (7 - r) * S)
+
+        def draw():
+            cv.delete("all")
+            for sq in chess.SQUARES:
+                x, y = xy(sq)
+                cv.create_rectangle(x, y, x + S, y + S, width=0,
+                                    fill=light_sq if (chess.square_file(sq) + chess.square_rank(sq)) % 2 else dark_sq)
+                p = pos.piece_at(sq)
+                if p:
+                    cv.create_image(x, y, image=imgs[p.symbol()], anchor="nw")
+            if state["held"]:
+                cv.create_image(*state["held"][1], image=imgs[state["held"][0]], tags="held")
+
+        def update():
+            rights = "".join(c for c, var in castle if var.get())
+            pos.set_castling_fen(rights or "-")
+            pos.castling_rights = pos.clean_castling_rights()
+            pos.ep_square = None
+            fen.set(pos.fen())
+            for val, b in turn_btns.items():
+                b.set_kind("selected" if pos.turn == val else "ghost")
+            err.config(text=problem() or "")
+            draw()
+
+        def problem():
+            st = pos.status()
+            # names differ between python-chess 1.x (NO_WHITE_KING, ...) and 2.x (MISSING_KING)
+            for name, text in (("NO_WHITE_KING", "White needs a king."), ("NO_BLACK_KING", "Black needs a king."),
+                               ("MISSING_KING", "Each side needs a king."),
+                               ("TOO_MANY_KINGS", "Only one king per side."),
+                               ("PAWNS_ON_BACKRANK", "Pawns cannot stand on the first or last rank."),
+                               ("OPPOSITE_CHECK", "The side not to move is in check.")):
+                flag = getattr(chess.Status, name, None)
+                if flag is not None and st & flag:
+                    return text
+            return "This position cannot arise in a game." if st else None
+
+        def press(e):
+            sq = sq_at(e.x, e.y)
+            if sq is None:
+                return
+            if state["tool"] == "move":
+                p = pos.remove_piece_at(sq)
+                if p:
+                    state["held"] = (p.symbol(), (e.x, e.y))
+                    draw()
+                return
+            p = None if state["tool"] == "erase" else chess.Piece.from_symbol(state["tool"])
+            # clicking a square that already holds the chosen piece clears it
+            pos.set_piece_at(sq, None if p and pos.piece_at(sq) == p else p)
+            update()
+
+        def motion(e):
+            if state["held"]:
+                state["held"] = (state["held"][0], (e.x, e.y))
+                cv.coords("held", e.x, e.y)
+            elif state["tool"] != "move":  # paint while dragging
+                sq = sq_at(e.x, e.y)
+                if sq is not None:
+                    pos.set_piece_at(sq, None if state["tool"] == "erase" else chess.Piece.from_symbol(state["tool"]))
+                    update()
+
+        def release(e):
+            if state["held"]:
+                sq = sq_at(e.x, e.y)  # dropped off the board: removed
+                if sq is not None:
+                    pos.set_piece_at(sq, chess.Piece.from_symbol(state["held"][0]))
+                state["held"] = None
+                update()
+
+        def erase(e):
+            sq = sq_at(e.x, e.y)
+            if sq is not None:
+                pos.remove_piece_at(sq)
+                update()
+        cv.bind("<ButtonPress-1>", press)
+        cv.bind("<B1-Motion>", motion)
+        cv.bind("<ButtonRelease-1>", release)
+        cv.bind("<ButtonPress-3>", erase)
+        cv.bind("<B3-Motion>", erase)
+
+        # palette: move tool, the twelve pieces, eraser
+        self.label(side, "Pieces", fg=MUTED, font=F_SMALL, anchor="w").pack(fill="x")
+        pal = tk.Frame(side, bg=SURFACE)
+        pal.pack(anchor="w", pady=(4, 10))
+        cells = {}
+
+        def pick(tool):
+            state["tool"] = tool
+            for t, c in cells.items():
+                c.config(bg=ACCENT_DIM if t == tool else SURFACE)
+        for row_i, syms in enumerate(("KQRBNP", "kqrbnp")):
+            for col_i, sym in enumerate(syms):
+                c = tk.Label(pal, image=tiles[sym], bg=SURFACE, bd=0, cursor="hand2", padx=2, pady=2)
+                c.grid(row=row_i, column=col_i)
+                c.bind("<Button-1>", lambda e, t=sym: pick(t))
+                cells[sym] = c
+        tools = tk.Frame(side, bg=SURFACE)
+        tools.pack(anchor="w", pady=(0, 12))
+        for tool, text in (("move", "Move pieces"), ("erase", "Eraser")):
+            c = tk.Label(tools, text=text, bg=SURFACE, fg=TEXT, font=F_SMALL, padx=8, pady=3, cursor="hand2")
+            c.pack(side="left", padx=(0, 4))
+            c.bind("<Button-1>", lambda e, t=tool: pick(t))
+            cells[tool] = c
+        pick("move")
+
+        self.label(side, "Side to move", fg=MUTED, font=F_SMALL, anchor="w").pack(fill="x")
+        trow = tk.Frame(side, bg=SURFACE)
+        trow.pack(anchor="w", pady=(4, 10))
+        turn_btns = {}
+
+        def set_turn(val):
+            pos.turn = val
+            update()
+        for val, text in ((chess.WHITE, "White"), (chess.BLACK, "Black")):
+            turn_btns[val] = self.button(trow, text, lambda v=val: set_turn(v), kind="ghost", padx=12)
+            turn_btns[val].pack(side="left", padx=(0, 4))
+
+        self.label(side, "Castling", fg=MUTED, font=F_SMALL, anchor="w").pack(fill="x")
+        crow = tk.Frame(side, bg=SURFACE)
+        crow.pack(anchor="w", pady=(4, 10))
+        castle = []
+        for i, (c, text) in enumerate((("K", "White O-O"), ("Q", "White O-O-O"), ("k", "Black O-O"),
+                                       ("q", "Black O-O-O"))):
+            var = tk.BooleanVar(value=c in pos.castling_xfen())
+            castle.append((c, var))
+            tk.Checkbutton(crow, text=text, variable=var, command=update, bg=SURFACE, fg=TEXT, selectcolor=RAISED,
+                           activebackground=SURFACE, activeforeground=BRIGHT, bd=0, highlightthickness=0,
+                           font=F_SMALL).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10))
+
+        def set_board(fen_text):
+            pos.set_fen(fen_text)
+            for c, var in castle:
+                var.set(c in pos.castling_xfen())
+            update()
+
+        def flip():
+            state["flip"] = not state["flip"]
+            draw()
+        for text, cmd in (("Starting position", lambda: set_board(chess.STARTING_FEN)),
+                          ("Empty board", lambda: set_board("8/8/8/8/8/8/8/8 w - - 0 1")),
+                          ("Flip board", flip)):
+            self.button(side, text, cmd, padx=10).pack(anchor="w", pady=2)
+
+        # FEN: shows the position, and a pasted one is loaded with Return
+        fen = tk.StringVar()
+        frow = tk.Frame(top, bg=SURFACE)
+        frow.pack(fill="x", padx=16)
+        self.label(frow, "FEN", fg=MUTED, font=F_SMALL).pack(side="left", padx=(0, 8))
+        ent = tk.Entry(frow, textvariable=fen, bg=RAISED, fg=BRIGHT, insertbackground=BRIGHT, font=F_MONO, bd=0,
+                       highlightthickness=0, relief="flat")
+        ent.pack(side="left", fill="x", expand=True, ipady=4)
+
+        def load_fen(_=None):
+            try:
+                set_board(fen.get().strip())
+            except ValueError:
+                err.config(text="Not a valid FEN.")
+        ent.bind("<Return>", load_fen)
+
+        btns = tk.Frame(top, bg=SURFACE)
+        btns.pack(side="bottom", fill="x", padx=16, pady=14)
+        err = self.label(btns, fg=QUALITY["blunder"], font=F_SMALL, anchor="w")
+
+        def analyse():
+            if problem():
+                return
+            fen_text = pos.fen()
+            top.destroy()
+            self.load_pgn_text(fen_text)
+            self.ana_on.set(True)
+            self.refresh(animate=False)
+        self.button(btns, "Analyse", analyse, kind="accent", padx=18).pack(side="right")
+        self.button(btns, "Cancel", top.destroy, kind="ghost").pack(side="left")
+        err.pack(side="left", fill="x", expand=True, padx=12)
+        update()
+        top.update_idletasks()
+        top.geometry(f"{top.winfo_reqwidth()}x{top.winfo_reqheight()}")
+
     def export_menu(self):
         menu = tk.Menu(self.root, tearoff=0, bg=RAISED, fg=TEXT, activebackground=ACCENT_DIM, font=F_BODY)
         menu.add_command(label="Copy PGN", command=lambda: self.copy(self.pgn()))
@@ -2125,7 +2393,7 @@ class App:
         txt.pack(fill="both", expand=True, padx=14)
         txt.insert("end", "Keyboard\n  ← →  back / forward     Home End  start / end     F  flip board\n"
                           "  Space  analysis on/off     R  review game     F11  full screen     Esc  cancel\n"
-                          "  Ctrl+N  new game     Ctrl+O  import     Ctrl+S  save PGN     Ctrl+,  settings\n"
+                          "  Ctrl+N  new game     Ctrl+O  import     Ctrl+E  board editor     Ctrl+S  save PGN     Ctrl+,  settings\n"
                           "  Right-drag on the board: arrows (Shift red, Ctrl blue, Shift+Ctrl orange)\n\n")
         try:
             with open(os.path.join(HERE, "CREDITS.txt"), encoding="utf-8") as f:

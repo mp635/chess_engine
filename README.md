@@ -28,7 +28,8 @@ analysing games and reviewing them move by move. It runs offline on Linux, Windo
   (Shift = red, Ctrl/Alt = blue, Shift+Ctrl = yellow)
 - **Game history**: every game is saved automatically and can be reopened from *Games*
 - **Import / export** games as PGN or positions as FEN
-- Keyboard: ← → step, Home/End, F flip, R review, Space analysis on/off, Ctrl+N/O/S, F11 full screen, F1 help
+- **Board editor** (*Editor*, Ctrl+E): place pieces, choose side to move and castling, then analyse the position
+- Keyboard: ← → step, Home/End, F flip, R review, Space analysis on/off, Ctrl+N/O/E/S, F11 full screen, F1 help
 
 **The engine**
 - Legal move generation verified against standard perft test positions
