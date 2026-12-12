@@ -8,7 +8,7 @@ analysing games and reviewing them move by move. It runs offline on Linux, Windo
 ## Features
 
 **Play and analyze**
-- **Modes**: Analysis, **Play vs Kestrel** (level 400–2200, approximate; pick your colour and a clock),
+- **Modes**: Analysis, **Play vs Kestrel** (level 400–2200, approximate; pick your colour and time conrtol),
   **Two players** on one board, and **Engine match** (Kestrel vs Kestrel at two levels)
 - **Clocks** with increment (1+0 up to 30+0) — or play without one
 - **Engine panel** from the engine's real output: eval, depth/seldepth, nodes, speed, time, hash usage,
@@ -17,7 +17,7 @@ analysing games and reviewing them move by move. It runs offline on Linux, Windo
 - **Game review**: labels every move best / good / inaccuracy / mistake / blunder from the drop in
   expected score, lists the critical moments with the engine's preferred move
   ([method](docs/REVIEW.md)). No made-up accuracy percentage
-- **Analyse this game**: when a game against Kestrel (or between two players) ends, one click opens the same
+- **Analyse this game**: when a game against Kestrel (or between two players) ends, you can click "Review" which will open
   game in Analysis with the engine on. Every game is also saved and reopens in Analysis from *Games*
 - **Variations**: play a different move anywhere to start a side line; the game is kept. Right-click a move to
   promote it, make it the main line or delete it. PGN export keeps the variations
