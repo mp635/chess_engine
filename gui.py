@@ -2460,7 +2460,7 @@ def selftest(app):
     """--selftest: checks the bundle works end to end, writes the result to the log dir, exits 0 or 1.
     Phase 1: live analysis for 6 s while measuring UI stalls. Phase 2: import a PGN with a variation and
     review it; the review must flag 3... Nf6 (allows mate in one) as a blunder."""
-    res, t0, gaps, last = {}, time.monotonic(), [], [time.monotonic()]
+    res, t0, gaps, last = {}, time.monotonic(), [], [time.monotonic(), False]
     app.cfg["review_ms"] = 100
     app.set_mode("analysis")
 
@@ -2487,9 +2487,11 @@ def selftest(app):
 
     def tick():  # the UI loop must keep ticking while the engine searches
         now = time.monotonic()
-        if now - t0 > 1.5:  # skip window mapping and first render; by now the engine is thinking
+        # skip window mapping and the first board render (over a second on slow CI Macs): count from the tick
+        # after it, when the engine is thinking
+        if now - t0 > 1.5 and last[1]:
             gaps.append((now - last[0], round(now - t0, 2)))
-        last[0] = now
+        last[0], last[1] = now, getattr(app, "render_ms", 0) > 0
         if now - t0 < 6:
             return app.root.after(10, tick)
         res["engine_id"] = app.engine_id
@@ -2497,7 +2499,7 @@ def selftest(app):
         res["hashfull_reported"] = "hashfull" in app.stats
         res["openings"] = len(app.openings)
         res["book"] = app.book_text()
-        gap, at = max(gaps)
+        gap, at = max(gaps, default=(99.0, 0))  # no ticks after a first render: fail
         res["max_ui_gap_ms"], res["max_gap_at_s"] = round(gap * 1000), at
         res["ui_ticks"] = len(gaps)
         res["max_render_ms"] = round(getattr(app, "render_ms", 0))
