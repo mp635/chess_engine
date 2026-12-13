@@ -1,4 +1,4 @@
-# A chess engine in C
+# A chess engine 
 
 **Kestrel** is a chess engine with a desktop app for playing against it,
 analysing games and reviewing them move by move. It runs offline on Linux, Windows and macOS.
