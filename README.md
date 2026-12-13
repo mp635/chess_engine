@@ -8,7 +8,7 @@ wrong. It runs offline on Windows, macOS and Linux.
 ## Install
 
 Download the file for your computer from the [latest release](https://github.com/mp635/chess_engine.c/releases/latest).
-Everything Kestrel needs is included.
+Everything Kestrel needs is included, so you don't have to install anything else.
 
 | Your computer | Download | Then |
 |---|---|---|
@@ -22,13 +22,18 @@ The app is not signed, so the first start may show a warning:
 
 - **Windows** says "Windows protected your PC". Click *More info*, then *Run anyway*.
 - **macOS** refuses to open it. Right-click Kestrel in Applications and choose *Open*.
-  
+
+To uninstall, use *Settings → Apps* on Windows, drag Kestrel to the Bin on macOS, run
+`sudo pacman -R kestrel-chess` on Arch, or delete the AppImage. Your saved games are kept.
+[packaging/README.md](packaging/README.md) lists where settings, games and logs are stored.
+
 ## What you can do
 
-- **Play against Kestrel.** Pick a level from 400 to 2200, colour of your pieces and a time control(you can play without it if you want). The
-  levels are rough estimates.
+- **Play against Kestrel.** Pick a level from 400 to 2200, your colour and a clock (or no clock). The
+  levels are rough estimates, not official ratings.
 - **Play a friend** on the same board.
-- **Analyse a position.** Kestrel shows who is better and its best moves while you move the pieces.
+- **Analyse a position.** Kestrel shows who is better and its best moves while you move the pieces. Click one
+  of its suggested lines to play it.
 - **Review a finished game.** Each move is marked as best, good, inaccuracy, mistake or blunder, and the
   turning points are listed with the move Kestrel would have played. [docs/REVIEW.md](docs/REVIEW.md)
   explains how the marks are decided.
@@ -48,8 +53,8 @@ or off, F1 opens the help.
 
 ### Words you will see
 
-- **Evaluation**:check's  who's position is better, measured in pawns. +1.0 means White is about one pawn ahead. Negative
-  numbers means that  Black has a better position.
+- **Evaluation**: who stands better, measured in pawns. +1.0 means White is about one pawn ahead. Negative
+  numbers mean Black is better.
 - **Depth**: how many moves ahead the engine has looked. Higher usually means more reliable.
 - **PGN** and **FEN**: standard text formats for a whole game (PGN) and for a single position (FEN). Most
   chess websites can import and export both.
