@@ -8,7 +8,7 @@ wrong. It runs offline on Windows, macOS and Linux.
 ## Install
 
 Download the file for your computer from the [latest release](https://github.com/mp635/chess_engine.c/releases/latest).
-Everything Kestrel needs is included, so you don't have to install anything else.
+Everything Kestrel needs is included.
 
 | Your computer | Download | Then |
 |---|---|---|
