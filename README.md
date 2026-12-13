@@ -22,7 +22,7 @@ The app is not signed, so the first start may show a warning:
 
 - **Windows** says "Windows protected your PC". Click *More info*, then *Run anyway*.
 - **macOS** refuses to open it. Right-click Kestrel in Applications and choose *Open*.
-- 
+  
 ## What you can do
 
 - **Play against Kestrel.** Pick a level from 400 to 2200, colour of your pieces and a time control(you can play without it if you want). The
