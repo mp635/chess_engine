@@ -1,14 +1,12 @@
 # A chess engine
 
-Kestrel is a chess program you can play against. It also analyses your games and shows where they went
-wrong. It runs offline on Windows, macOS and Linux.
+Kestrel is a chess program you can play against.As well as,it analyses your games . It runs offline on Windows, macOS and Linux.
 
 ![Kestrel reviewing the Opera Game](screenshot.png)
 
 ## Install
 
 Download the file for your computer from the [latest release](https://github.com/mp635/chess_engine.c/releases/latest).
-Everything Kestrel needs is included, so you don't have to install anything else.
 
 | Your computer | Download | Then |
 |---|---|---|
@@ -23,14 +21,11 @@ The app is not signed, so the first start may show a warning:
 - **Windows** says "Windows protected your PC". Click *More info*, then *Run anyway*.
 - **macOS** refuses to open it. Right-click Kestrel in Applications and choose *Open*.
 
-To uninstall, use *Settings → Apps* on Windows, drag Kestrel to the Bin on macOS, run
-`sudo pacman -R kestrel-chess` on Arch, or delete the AppImage. Your saved games are kept.
-[packaging/README.md](packaging/README.md) lists where settings, games and logs are stored.
 
 ## What you can do
 
-- **Play against Kestrel.** Pick a level from 400 to 2200, your colour and a clock (or no clock). The
-  levels are rough estimates, not official ratings.
+- **Play against Kestrel.** Pick a level from 400 to 2200, your piece colour and a time control (or play without one). The
+  levels are rough estimates.
 - **Play a friend** on the same board.
 - **Analyse a position.** Kestrel shows who is better and its best moves while you move the pieces. Click one
   of its suggested lines to play it.
@@ -53,7 +48,7 @@ or off, F1 opens the help.
 
 ### Words you will see
 
-- **Evaluation**: who stands better, measured in pawns. +1.0 means White is about one pawn ahead. Negative
+- **Evaluation**: who has a better position, measured in pawns. +1.0 means White is about one pawn ahead. Negative
   numbers mean Black is better.
 - **Depth**: how many moves ahead the engine has looked. Higher usually means more reliable.
 - **PGN** and **FEN**: standard text formats for a whole game (PGN) and for a single position (FEN). Most
@@ -169,15 +164,6 @@ freezing for more than 250 ms.
 | `packaging/` | Building the downloadable apps: PyInstaller spec, Windows installer, Arch PKGBUILD |
 | `.github/workflows/` | Automatic builds and tests on Linux, Windows and macOS, and releases |
 | `Makefile` | Build, test, install |
-
-### Plans
-
-- A neural-network evaluation. Work in progress: none of the networks trained so far beats the hand-written
-  evaluation yet.
-- Tune the hand-written evaluation on real games (Texel tuning).
-- Endgame tablebases (Syzygy).
-- Check the in-app levels against rated opponents. They are estimates today.
-- Run on a Raspberry Pi inside a self-moving chessboard.
 
 ## Credits
 
