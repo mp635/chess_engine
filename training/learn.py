@@ -7,6 +7,8 @@ Stockfish-labelled positions from the Lichess evaluation database, and export ve
     learn.py import-evals FILE_OR_URL [--max N] [--min-depth 20] [--every K]
     learn.py export [--max N] [--seed 1] [--share-own 0.2]
     learn.py selfplay [--games 100] [--workers 2] [--nodes 5000] [--label-nodes 10000]
+    learn.py export-own FILE.tsv.gz        the bot's Stockfish-labelled positions, to train on another machine
+    learn.py import-own FILE.tsv.gz        and read them in there
     learn.py deployed VERSION [--net NAME]
     learn.py status
 
@@ -16,6 +18,7 @@ Needs python-chess (already a GUI dependency). Data lives in $KESTREL_LEARN_DIR,
 never stored or printed.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -63,7 +66,7 @@ CREATE TABLE IF NOT EXISTS positions (
 
 def db():
     os.makedirs(DIR, exist_ok=True)
-    con = sqlite3.connect(os.path.join(DIR, "learning.db"))
+    con = sqlite3.connect(os.path.join(DIR, "learning.db"), timeout=120)  # wait out another learn.py writing
     con.executescript(SCHEMA)
     con.execute("PRAGMA journal_mode=WAL")  # a crash mid-write loses at most the last transaction
     return con
@@ -365,6 +368,37 @@ def cmd_export(a):
     print(f"dataset v{version}: {taken} positions -> {path}")
 
 
+# ------------------------------------------------------------------------------------------------ move own games
+OWN_COLS = ("epd", "cp", "mate", "best", "depth", "nodes")
+
+
+def cmd_export_own(a):
+    """Positions from the bot's analysed games (source kestrel-games), one per line: tab-separated OWN_COLS."""
+    rows = db().execute(f"SELECT {', '.join(OWN_COLS)} FROM positions WHERE source='kestrel-games'").fetchall()
+    with gzip.open(a.file, "wt") as f:
+        f.writelines("\t".join("" if v is None else str(v) for v in r) + "\n" for r in rows)
+    print(f"{len(rows)} positions from Kestrel's games -> {a.file}")
+
+
+def cmd_import_own(a):
+    con = db()
+    added = bad = 0
+    num = lambda v: int(v) if v else None
+    with gzip.open(a.file, "rt") as f:
+        for line in f:
+            try:
+                epd, cp, mate, best, depth, nodes = line.rstrip("\n").split("\t")
+                board = chess.Board(epd + " 0 1")
+                if not board.is_valid() or (cp == "" and mate == ""):
+                    raise ValueError
+                added += add_position(con, board, num(cp), num(mate), best or None, num(depth), num(nodes),
+                                      "kestrel-games")
+            except ValueError:
+                bad += 1
+    con.commit()
+    print(f"added {added} positions from Kestrel's games, rejected {bad}")
+
+
 # ------------------------------------------------------------------------------------------------ selfplay
 _W = {}
 
@@ -484,10 +518,13 @@ def main(argv=None):
     c.add_argument("--evalfile", help="let Kestrel play with this network (later generations)")
     c.add_argument("--stockfish", default="stockfish")
     c.add_argument("--kestrel", default=os.path.join(HERE, "..", "kestrel"))
+    sub.add_parser("export-own").add_argument("file")
+    sub.add_parser("import-own").add_argument("file")
     sub.add_parser("status")
     a = p.parse_args(argv)
     {"collect": cmd_collect, "analyse": cmd_analyse, "import-evals": cmd_import_evals, "export": cmd_export,
-     "deployed": cmd_deployed, "selfplay": cmd_selfplay, "status": cmd_status}[a.cmd](a)
+     "deployed": cmd_deployed, "selfplay": cmd_selfplay, "status": cmd_status, "export-own": cmd_export_own,
+     "import-own": cmd_import_own}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -69,7 +69,8 @@ That places Kestrel 1.1.0 at about **2610 ± 35** on Stockfish's strength scale.
 number and can't be compared with a FIDE or Lichess rating.
 
 Since then, two engine changes have each beaten the version before them in a test match: +46 ± 20 and
-+80 ± 25 Elo. Every test, including the ideas that failed, is in [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md).
++80 ± 25 Elo. Every test, including the ideas that failed, is in [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md). The
+neural-network evaluation that replaced the hand-written one scored +40 ± 21 Elo against it.
 
 ## Use Kestrel in other chess apps
 
@@ -98,6 +99,8 @@ go movetime 2000
 | `UCI_LimitStrength`, `UCI_Elo` | Play at a chosen strength (400–2200) |
 | `OwnBook`, `BookFile` | Use the opening book, or another Polyglot book file |
 | `Hash` | Memory for remembered positions, in MB |
+| `UseNetwork` | Evaluate with the built-in neural network (default) or, when false, the hand-written evaluation |
+| `EvalFile` | Use another network file instead of the built-in one |
 
 Extra commands: `d` shows the board, `legal` lists the legal moves, `book` lists the book moves, and
 `go perft N` counts the positions N moves deep.
@@ -132,8 +135,9 @@ Then open Kestrel from your app menu, or run `kestrel-chess`. If that command is
   searched last, and skipped at the end of the search.
 - **Time management** uses a soft limit (don't start another iteration) and a hard limit (stop now). The
   soft limit shrinks when the best move stays the same and grows when it changes or the score drops.
-- **Evaluation**: piece-square tables (PeSTO), plus mobility, king safety, pawn structure, the bishop pair
-  and rooks on open files.
+- **Evaluation**: a small neural network (NNUE: 768 inputs, 128 hidden units per side, 1 output), trained on
+  positions scored by Stockfish and built into the engine. The older hand-written evaluation (PeSTO
+  piece-square tables, mobility, king safety, pawn structure) is still there: set `UseNetwork` to false.
 - **Opening book** built from the Lichess opening database, weighted toward sound, popular lines.
 
 An engine change is kept only if it wins a statistical test match (SPRT) against the previous version, run
@@ -171,6 +175,8 @@ freezing for more than 250 ms.
 - Piece sets: cburnett (Colin M.L. Burnett, GPLv2+), merida (Armando Hernandez Marroquin, GPLv2+) and
   chessnut (Alexis Luengas, Apache 2.0), via lichess-org/lila. Licences are in each `pieces/*/LICENSE`.
 - Evaluation tables: PeSTO by Ronald Friederich
+- Network training data: the [Lichess evaluation database](https://database.lichess.org/#evals) (CC0), and
+  positions from Kestrel's own games scored by [Stockfish](https://stockfishchess.org) (GPLv3)
 - Full list, including bundled libraries: [CREDITS.txt](CREDITS.txt)
 
 ## Licence

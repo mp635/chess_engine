@@ -137,3 +137,120 @@ Cause, measured on 1,500 positions from this match's own games, labelled by Stoc
 The Lichess database holds positions people chose to analyse. Positions met inside a search look different,
 and there the network is three times worse. Next: train on positions from Kestrel's own self-play, labelled by
 Stockfish (`learn.py selfplay`).
+
+### n2: same layout, Lichess eval-database plus 1.45M self-play positions — rejected
+
+- **Data:** dataset v2 had 3.13M positions, phase-balanced. They came from the Lichess eval database plus
+  15,000 Kestrel self-play games, which gave 1.45M positions labelled by Stockfish at 10k nodes.
+- **Training:** 30 epochs on CPU, about 46 s per epoch, resumed twice after the container restarted.
+  Validation loss 0.0120 and test loss 0.0120. The engine and trainer agree on all 358 check positions.
+
+SPRT, network vs hand-written evaluation (same binary): **H0 accepted.** 458 games, +160 =70 −228,
+Elo −52 ± 30, LLR −2.27. Pentanomial [59, 33, 82, 27, 28].
+
+Measured on 1,500 positions from this match's games, labelled by Stockfish at 20k nodes:
+
+| Evaluation | Loss on positions from Kestrel's games |
+|---|---|
+| hand-written | 0.0157 |
+| network n1 | 0.0253 |
+| network n2 | 0.0260 |
+
+- **Result:** n2 plays about 190 Elo better than n1, yet on these positions its loss is no better.
+- **Reading:** the network has not caught up with the hand-written evaluation where it matters. Its loss on
+  game positions is twice its test loss, so 128 hidden units trained on 3M positions are not yet enough.
+- **Next:**
+  - more data: the eval database has far more positions than the 3M sampled;
+  - self-play where the network itself plays (`--evalfile`), so it sees the positions it steers into;
+  - then try 256 hidden units.
+
+### n3: same layout, 7.9M positions, self-play partly played by n2 — rejected, closer again
+
+- **Data:** dataset v3 had 7.9M positions, 2.5× n2's: endgame 3.64M, opening 2.47M, middlegame 1.80M. The
+  pool was 9.0M Lichess eval-database positions, plus 2.03M self-play positions. Of those, 0.59M came from
+  6,000 new games in which n2 played.
+- **Training:** 30 epochs on CPU, about 125 s per epoch. Validation loss 0.0122 and test loss 0.0122. The
+  engine and trainer agree on all 358 check positions.
+
+SPRT, network vs hand-written evaluation (same binary): **H0 accepted.** 692 games, +265 =100 −327,
+Elo −31 ± 23, LLR −2.26. Pentanomial [72, 51, 137, 39, 47].
+
+Measured on 1,500 positions from this match's games, labelled by Stockfish at 20k nodes:
+
+| Evaluation | Loss on positions from Kestrel's games |
+|---|---|
+| hand-written | 0.0192 |
+| network n2 | 0.0225 |
+| network n3 | 0.0300 |
+
+- **Strength by data:** n1 −239, n2 −52, n3 −31 Elo. More and better-matched data keeps helping, but less
+  each time.
+- **This check no longer predicts strength:** n3 plays better than n2, yet its loss on these positions is
+  higher. It stays a diagnostic, not a gate; the SPRT decides.
+- **Next:**
+  - 256 hidden units on the same data. Training on CPU here takes about 2.5× longer, about 2 h; on a GPU it
+    takes minutes.
+  - Middlegames are the scarcest phase, so the next data should come from self-play played by the latest
+    network.
+
+### n4: 768 → 256×2 → 1 on the n3 data (v3) — rejected
+
+- **Training:** 30 epochs on CPU, about 260 s per epoch. Validation loss 0.0116 and test loss 0.0116, against
+  0.0122 for n3. The engine and trainer agree on all 358 check positions.
+- **SPRT,** network vs hand-written evaluation (same binary): **H0 accepted.** 318 games, +99 =53 −166,
+  Elo −74 ± 35, LLR −2.27. Pentanomial [45, 21, 60, 22, 11].
+- **Speed (`bench`):** about 585k nodes/s with n4, against 877k with n3. The engine's hidden-layer code is
+  plain C without explicit SIMD, so doubling the hidden layer costs about a third of the speed.
+- **Reading:** the better fit does not pay for the lost speed. n3 (128 units) stays the best network, at
+  −31 Elo.
+- **Next:** make the network code faster (vectorised accumulator updates and output layer) before trying
+  wider networks again.
+
+## Puzzle test
+
+`benchmarks/puzzles.py` plays puzzles from the Lichess puzzle database (CC0) offline. Lichess's rule
+applies: every move must match the solution, except that any checkmate also solves the puzzle. It takes the
+first 200 puzzles of each rating band from the file, at 100,000 nodes per move. With fixed nodes both
+evaluations search the same amount, so this compares what each one sees, not its speed.
+
+| Rating | Hand-written | Network n3 |
+|---|---|---|
+| under 1000 | 99.0% | 99.5% |
+| 1000–1499 | 100.0% | 99.0% |
+| 1500–1999 | 89.5% | 96.0% |
+| 2000–2499 | 75.0% | 82.5% |
+| 2500+ | 51.0% (44–58) | 65.0% (58–71) |
+| all 1,000 | **82.9%** (80.4–85.1) | **88.4%** (86.3–90.2) |
+
+The network finds more tactics per node, mostly in puzzles rated 1500 and above, yet it loses games
+(−31 Elo). So n3's weakness is not tactics: it is elsewhere, for example quiet positions or speed per
+second.
+
+## Faster network code: n3 and n4 now beat the hand-written evaluation
+
+- **Change:** each move updates the hidden layer in one pass instead of three to five, and the hidden-layer
+  and output loops work in fixed blocks of 16 values, which GCC and Clang vectorise at `-O2`. Hidden sizes
+  must now be a multiple of 16.
+- **Same results:** `bench` node counts are identical before and after for the hand-written evaluation, n3
+  and n4. The engine and trainer still agree on all 358 check positions.
+- **Speed (`bench`, best of 3):** n3 about 890k → 1.31M nodes/s (+47%), n4 about 605k → 1.15M (+90%).
+  The hand-written evaluation runs at about 700k.
+- **SPRT,** network vs hand-written evaluation (same binary, 5+0.05): **H1 accepted for both.**
+
+| Network | Games | W / D / L | Elo | Before the speed-up |
+|---|---|---|---|---|
+| n4 (256) | 828 | 420 / 98 / 310 | **+46 ± 23** | −74 ± 35 |
+| n3 (128) | 952 | 474 / 113 / 365 | **+40 ± 21** | −31 ± 23 |
+
+- **Reading:** speed, not knowledge, was what held the networks back. Both are now stronger than the
+  hand-written evaluation. The two results overlap, so n4 vs n3 needs its own match before one is deployed.
+
+## n3 becomes the built-in evaluation
+
+- **n4 vs n3** (both with the faster network code, 5+0.05): no decision after 2,300 games, +861 =595 −844,
+  Elo +2.6 ± 12.1, LLR −0.38. The match stopped at the 2-hour limit of the machine running it. Doubling the
+  hidden layer buys nothing measurable.
+- **Choice:** n3. Same strength as n4, about 15% faster, half the size.
+- **Change:** `nnue_default.h` holds n3's weights (written by `training/nnue.py embed`) and the engine loads it
+  at start, with no file to find. `UseNetwork false` gives the hand-written evaluation back; `EvalFile` still
+  loads another network. `bench` node counts: built-in n3 815141, the same as n3 loaded from its file.
