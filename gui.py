@@ -1979,12 +1979,23 @@ class App:
 
     def dialog(self, title, w, h):
         top = tk.Toplevel(self.root, bg=SURFACE)
+        top.withdraw()  # shown once its contents exist and the size is known
         top.title(title)
-        r = self.root
-        top.geometry(f"{w}x{h}+{r.winfo_rootx() + max(0, (r.winfo_width() - w) // 2)}"
-                     f"+{r.winfo_rooty() + max(0, (r.winfo_height() - h) // 3)}")
         top.transient(self.root)
         top.bind("<Escape>", lambda e: top.destroy())
+
+        def place():
+            # w x h is a minimum: text grows with the system's scaling, so make room for everything in the window
+            top.update_idletasks()
+            r = self.root
+            ww = min(max(w, top.winfo_reqwidth()), top.winfo_screenwidth() - 40)
+            hh = min(max(h, top.winfo_reqheight()), top.winfo_screenheight() - 80)
+            x = max(0, r.winfo_rootx() + (r.winfo_width() - ww) // 2)
+            y = max(0, r.winfo_rooty() + (r.winfo_height() - hh) // 3)
+            top.geometry(f"{ww}x{hh}+{x}+{y}")
+            top.minsize(min(ww, top.winfo_reqwidth()), min(hh, top.winfo_reqheight()))
+            top.deiconify()
+        top.after_idle(place)
         return top
 
     def import_dialog(self):
@@ -2019,7 +2030,8 @@ class App:
         txt.focus_set()
 
     def editor_dialog(self):
-        """Board editor, as on lichess: place pieces, choose side to move and castling, then analyse."""
+        """Board editor, as on lichess: place pieces, choose side to move, then analyse. Castling is allowed
+        wherever king and rook stand on their starting squares."""
         top = self.dialog("Board editor", 720, 560)
         S = 52
         pos = self.cur.copy(stack=False)
@@ -2055,13 +2067,20 @@ class App:
                 p = pos.piece_at(sq)
                 if p:
                     cv.create_image(x, y, image=imgs[p.symbol()], anchor="nw")
+            for sq in chess.SQUARES:  # coordinates on top of the pieces: ranks on the left edge, files along the bottom
+                x, y = xy(sq)
+                col = dark_sq if (chess.square_file(sq) + chess.square_rank(sq)) % 2 else light_sq
+                if x == 0:
+                    cv.create_text(x + 3, y + 2, text=str(chess.square_rank(sq) + 1), anchor="nw", font=F_SMALL, fill=col)
+                if y == 7 * S:
+                    cv.create_text(x + S - 3, y + S - 1, text=chess.FILE_NAMES[chess.square_file(sq)], anchor="se",
+                                   font=F_SMALL, fill=col)
             if state["held"]:
                 cv.create_image(*state["held"][1], image=imgs[state["held"][0]], tags="held")
 
         def update():
-            rights = "".join(c for c, var in castle if var.get())
-            pos.set_castling_fen(rights or "-")
-            pos.castling_rights = pos.clean_castling_rights()
+            pos.set_castling_fen("KQkq")
+            pos.castling_rights = pos.clean_castling_rights()  # keeps the rights whose king and rook are at home
             pos.ep_square = None
             fen.set(pos.fen())
             for val, b in turn_btns.items():
@@ -2163,22 +2182,8 @@ class App:
             turn_btns[val] = self.button(trow, text, lambda v=val: set_turn(v), kind="ghost", padx=12)
             turn_btns[val].pack(side="left", padx=(0, 4))
 
-        self.label(side, "Castling", fg=MUTED, font=F_SMALL, anchor="w").pack(fill="x")
-        crow = tk.Frame(side, bg=SURFACE)
-        crow.pack(anchor="w", pady=(4, 10))
-        castle = []
-        for i, (c, text) in enumerate((("K", "White O-O"), ("Q", "White O-O-O"), ("k", "Black O-O"),
-                                       ("q", "Black O-O-O"))):
-            var = tk.BooleanVar(value=c in pos.castling_xfen())
-            castle.append((c, var))
-            tk.Checkbutton(crow, text=text, variable=var, command=update, bg=SURFACE, fg=TEXT, selectcolor=RAISED,
-                           activebackground=SURFACE, activeforeground=BRIGHT, bd=0, highlightthickness=0,
-                           font=F_SMALL).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 10))
-
         def set_board(fen_text):
             pos.set_fen(fen_text)
-            for c, var in castle:
-                var.set(c in pos.castling_xfen())
             update()
 
         def flip():
@@ -2221,8 +2226,6 @@ class App:
         self.button(btns, "Cancel", top.destroy, kind="ghost").pack(side="left")
         err.pack(side="left", fill="x", expand=True, padx=12)
         update()
-        top.update_idletasks()
-        top.geometry(f"{top.winfo_reqwidth()}x{top.winfo_reqheight()}")
 
     def export_menu(self):
         menu = tk.Menu(self.root, tearoff=0, bg=RAISED, fg=TEXT, activebackground=ACCENT_DIM, font=F_BODY)

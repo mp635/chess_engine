@@ -11,10 +11,10 @@ positions after the games. It never chooses Kestrel's moves.
 | 2. Collect the bot's Lichess games | Implemented. Tested offline against API-shaped fixtures; not yet run against lichess.org |
 | 3. Offline mistake analysis (Stockfish + Kestrel's own eval) | Implemented and tested |
 | 4. Dataset: Lichess eval DB import, dedup, validation, versioned splits | Implemented and tested (live stream of the Lichess eval DB: 20,000 positions in 4 s) |
-| 5. NNUE: C inference + PyTorch trainer | Implemented and tested: engine and trainer agree exactly. Playing strength not yet measured |
+| 5. NNUE: C inference + PyTorch trainer | Implemented and tested: engine and trainer agree exactly. Four networks tried. With the faster network code, n3 (+40 Elo) and n4 (+46 Elo) beat the hand-written evaluation |
 | 6. Candidate vs deployed network (fastchess SPRT) | Planned. `benchmarks/sprt.sh` already does the match part |
 | 7. Safe deployment between games, rollback | Planned |
-| 8. Self-play data (Kestrel vs Kestrel, positions labelled by Stockfish) | Implemented and tested; first large run in progress |
+| 8. Self-play data (Kestrel vs Kestrel, positions labelled by Stockfish) | Implemented and tested; 21,000 games so far (2.03M positions) |
 | 9. Adaptive opening book | Planned |
 | 10. Dashboard, 11. Obsidian export, 12. RL experiments | Planned, in that order |
 
@@ -95,7 +95,9 @@ python3 training/test_learn.py                     # offline tests
 
 ## Neural network (NNUE)
 
-The engine plays with the hand-written evaluation unless the UCI option `EvalFile` names a network file.
+The engine plays with the network in `nnue_default.h` (n3), which is compiled in. The UCI option `EvalFile`
+loads another network file, and `UseNetwork` false switches to the hand-written evaluation. To make a new
+network the default: `python3 training/nnue.py embed RUN_DIR/kestrel.nnue`, then `make`.
 
 Network layout:
 - **Inputs:** 768, which is 12 piece kinds × 64 squares, seen from each side.
@@ -109,7 +111,8 @@ The weights are integers (int16 hidden layer, scales 255 and 64), so play needs 
 pip install torch numpy                       # training only; play does not need it
 python3 training/nnue.py train ~/.local/share/kestrel/learning/datasets/v1 --hidden 128
 python3 training/nnue.py check RUN_DIR ~/.local/share/kestrel/learning/datasets/v1   # engine == trainer
-NEW_OPTS=option.EvalFile=$PWD/RUN_DIR/kestrel.nnue benchmarks/sprt.sh ./kestrel ./kestrel   # network vs hand-written
+NEW_OPTS=option.EvalFile=$PWD/RUN_DIR/kestrel.nnue benchmarks/sprt.sh ./kestrel ./kestrel   # vs the built-in network
+OLD_OPTS=option.UseNetwork=false benchmarks/sprt.sh ./kestrel ./kestrel   # built-in network vs hand-written
 ```
 
 - **What train does:**
@@ -133,6 +136,31 @@ NEW_OPTS=option.EvalFile=$PWD/RUN_DIR/kestrel.nnue benchmarks/sprt.sh ./kestrel 
 - **Why:** on positions from Kestrel's own games, the network's loss is 0.0475 against 0.0167 for the
   hand-written evaluation. The database positions are not the kind a search meets.
 - **Next:** that is why `selfplay` exists. Details are in `docs/ENGINE_LOG.md`.
+
+### Second experiment: rejected, but much closer
+
+- **Data:** 3.13M positions: the eval database plus 15,000 self-play games.
+- **Fit:** test loss 0.0120.
+- **Match:** **−52 ± 30 Elo** against the hand-written evaluation (n1 was −239).
+- **On positions from its own games:** loss 0.0260, against 0.0157 for the hand-written evaluation. The
+  network still lags there.
+- **Next:** more data, and self-play with the network playing. Details are in `docs/ENGINE_LOG.md`.
+
+### Third experiment: rejected, closer again
+
+- **Data:** 7.9M positions: the eval database plus self-play, partly played by n2.
+- **Fit:** test loss 0.0122.
+- **Match:** **−31 ± 23 Elo** against the hand-written evaluation.
+- **Trend:** −239, then −52, then −31 Elo. Next: a larger network (256 hidden units). Details are in
+  `docs/ENGINE_LOG.md`.
+
+### Fourth experiment: a wider network, rejected
+
+- **Network:** 256 hidden units on the same 7.9M positions.
+- **Fit:** test loss 0.0116, better than n3's 0.0122.
+- **Match:** **−74 ± 35 Elo**. The engine runs about a third slower with it, and the better fit does not
+  make up for that.
+- **Next:** speed up the network code before trying wider networks again.
 
 ## Known limits
 

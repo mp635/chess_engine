@@ -111,6 +111,20 @@ for name in ("train", "val", "test"):
 learn.main(["export", "--max", "100"])
 assert os.path.exists(os.path.join(TMP, "datasets", "v2", "manifest.json"))
 print("ok   export: versioned, splits fixed by position, labels clipped")
+# own games move between machines: export, import into an empty database, same rows
+b = learn.chess.Board("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1")
+learn.add_position(con, b, None, 1, "a1a8", 20, 500000, "kestrel-games")
+con.commit()
+own = os.path.join(TMP, "own.tsv.gz")
+learn.main(["export-own", own])
+rows = lambda c: c.execute("SELECT epd, cp, mate, best, depth, nodes FROM positions WHERE source='kestrel-games' "
+                           "ORDER BY epd").fetchall()
+before = rows(con)
+os.environ["KESTREL_LEARN_DIR"] = learn.DIR = os.path.join(TMP, "other")
+learn.main(["import-own", own])
+assert rows(learn.db()) == before and len(before) > 0, (rows(learn.db()), before)
+learn.DIR = TMP
+print("ok   export-own / import-own: the bot's positions move between machines unchanged")
 learn.main(["status"])
 shutil.rmtree(TMP)
 print("all passed")
