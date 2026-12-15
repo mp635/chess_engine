@@ -8,12 +8,13 @@ APPDIR = $(PREFIX)/lib/kestrel
 VERSION := $(shell cat VERSION)
 ICON_SIZES = 32 48 64 128 256 512
 
-kestrel: engine.c polyglot_keys.h VERSION
+kestrel: engine.c polyglot_keys.h nnue_default.h VERSION
 	$(CC) $(CFLAGS) -DKESTREL_VERSION='"$(VERSION)"' -o $@ engine.c -lpthread -lm $(LDFLAGS)
 
 test: kestrel
 	./test.sh
 	$(PYTHON) book/test_book.py
+	$(PYTHON) benchmarks/test_puzzles.py
 
 # Rebuild the opening book from book/src/*.tsv (needs python-chess; evaluations are cached in book/evals.tsv)
 book: kestrel

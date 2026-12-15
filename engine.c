@@ -104,7 +104,8 @@ static uint64_t compute_key(void) {
 /* ---------------- NNUE evaluation (optional) ----------------
    768 inputs (own/their piece type x square, seen from each side) -> hidden layer per side -> clipped ReLU -> 1.
    Weights are integers (training/nnue.py exports them); the hidden layer of each side is kept up to date move by
-   move. Without a network file, the hand-written evaluate() is used. */
+   move. The network in nnue_default.h is built in; EvalFile loads another one, UseNetwork false switches to the
+   hand-written evaluate(). */
 #define NN_IN 768
 #define NN_QA 255
 #define NN_QB 64
@@ -113,6 +114,8 @@ static int nn_h; /* hidden units per side; 0 = no network loaded */
 static int16_t *nn_ftw, *nn_ftb, *nn_ow, *nn_acc; /* nn_acc: [MAXHIST][2][nn_h], one entry per game ply */
 static int32_t nn_ob;
 static char opt_evalfile[1024];
+static int opt_usenet = 1;
+#include "nnue_default.h"
 
 #define NN_ACC(ply, persp) (nn_acc + ((size_t)(ply) * 2 + (persp)) * nn_h)
 
@@ -131,6 +134,38 @@ static void nn_feature(int ply, int pc, int sq, int sign) {
     }
 }
 
+/* Hidden sizes are multiples of NN_CHUNK. The loops below work in fixed blocks of NN_CHUNK values with restrict
+   pointers, which GCC and Clang turn into SIMD instructions at -O2 on any target (SSE2, NEON). */
+#define NN_CHUNK 16
+static const int16_t nn_zero[4096]; /* stands in for an unused feature row */
+
+static const int16_t *nn_row(int persp, int pc, int sq) {
+    return pc ? nn_ftw + (size_t)nn_index(persp, pc, sq) * nn_h : nn_zero;
+}
+
+/* d = s - m1 - m2 + p1 + p2, in one pass */
+static void nn_apply(int16_t *restrict d, const int16_t *restrict s, const int16_t *restrict m1,
+                     const int16_t *restrict m2, const int16_t *restrict p1, const int16_t *restrict p2) {
+    for (int i = 0; i < nn_h; i += NN_CHUNK)
+        for (int j = i; j < i + NN_CHUNK; j++) d[j] = (int16_t)(s[j] - m1[j] - m2[j] + p1[j] + p2[j]);
+}
+
+/* New hidden layer for ply from ply - 1: pieces (pc, sq) that left a square are subtracted, arrivals added.
+   pc 0 marks an unused slot; a move has at most two of each (castling, capture). */
+static void nn_move(int ply, int mp1, int ms1, int mp2, int ms2, int pp1, int ps1, int pp2, int ps2) {
+    for (int persp = 0; persp < 2; persp++)
+        nn_apply(NN_ACC(ply, persp), NN_ACC(ply - 1, persp), nn_row(persp, mp1, ms1), nn_row(persp, mp2, ms2),
+                 nn_row(persp, pp1, ps1), nn_row(persp, pp2, ps2));
+}
+
+static void nn_dot(int32_t *restrict lane, const int16_t *restrict a, const int16_t *restrict w) {
+    for (int i = 0; i < nn_h; i += NN_CHUNK)
+        for (int j = 0; j < NN_CHUNK; j++) {
+            int v = a[i + j] < 0 ? 0 : a[i + j] > NN_QA ? NN_QA : a[i + j];
+            lane[j] += v * w[i + j];
+        }
+}
+
 static void nn_refresh(int ply) {
     memcpy(NN_ACC(ply, WHITE), nn_ftb, nn_h * sizeof(int16_t));
     memcpy(NN_ACC(ply, BLACK), nn_ftb, nn_h * sizeof(int16_t));
@@ -140,13 +175,30 @@ static void nn_refresh(int ply) {
 
 static int nn_eval(void) {
     const int16_t *us = NN_ACC(hply, side), *them = NN_ACC(hply, side ^ 1);
-    int32_t sum = nn_ob;
-    for (int i = 0; i < nn_h; i++) {
-        int a = us[i] < 0 ? 0 : us[i] > NN_QA ? NN_QA : us[i], b = them[i] < 0 ? 0 : them[i] > NN_QA ? NN_QA : them[i];
-        sum += a * nn_ow[i] + b * nn_ow[nn_h + i];
-    }
+    int32_t lane[NN_CHUNK] = {0}, sum = nn_ob;
+    nn_dot(lane, us, nn_ow);
+    nn_dot(lane, them, nn_ow + nn_h);
+    for (int j = 0; j < NN_CHUNK; j++) sum += lane[j];
     int v = (int)((int64_t)sum * NN_SCALE / (NN_QA * NN_QB));
     return v > 10000 ? 10000 : v < -10000 ? -10000 : v; /* stay clear of mate scores */
+}
+
+/* w: feature weights [768][h], feature biases [h], output weights [2h]. Returns 0 (hand-written evaluation) if h
+   does not fit or memory runs out. */
+static int nn_set(int32_t h, const int16_t *w, int32_t ob) {
+    nn_h = 0;
+    if (h <= 0 || h > 4096 || h % NN_CHUNK) return 0;
+    free(nn_ftw); free(nn_ftb); free(nn_ow); free(nn_acc);
+    nn_ftw = malloc((size_t)NN_IN * h * 2); nn_ftb = malloc((size_t)h * 2); nn_ow = malloc((size_t)h * 4);
+    nn_acc = malloc((size_t)MAXHIST * 2 * h * 2);
+    if (!nn_ftw || !nn_ftb || !nn_ow || !nn_acc) return 0;
+    memcpy(nn_ftw, w, (size_t)NN_IN * h * 2);
+    memcpy(nn_ftb, w + (size_t)NN_IN * h, (size_t)h * 2);
+    memcpy(nn_ow, w + (size_t)(NN_IN + 1) * h, (size_t)h * 4);
+    nn_ob = ob;
+    nn_h = h;
+    nn_refresh(hply);
+    return 1;
 }
 
 /* File: "KNN1", int32 hidden size, int16 weights[768][h], int16 bias[h], int16 out[2h], int32 out bias (little-endian) */
@@ -155,21 +207,25 @@ static void nn_load(const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) { printf("info string no network at %s: hand-written evaluation\n", path); return; }
     char magic[4];
-    int32_t h = 0;
+    int32_t h = 0, ob = 0;
+    int16_t *w = NULL;
     int ok = fread(magic, 1, 4, f) == 4 && !memcmp(magic, "KNN1", 4) && fread(&h, 4, 1, f) == 1 && h > 0 && h <= 4096;
     if (ok) {
-        free(nn_ftw); free(nn_ftb); free(nn_ow); free(nn_acc);
-        nn_ftw = malloc((size_t)NN_IN * h * 2); nn_ftb = malloc((size_t)h * 2); nn_ow = malloc((size_t)h * 4);
-        nn_acc = malloc((size_t)MAXHIST * 2 * h * 2);
-        ok = nn_ftw && nn_ftb && nn_ow && nn_acc && fread(nn_ftw, 2, (size_t)NN_IN * h, f) == (size_t)NN_IN * h &&
-             fread(nn_ftb, 2, h, f) == (size_t)h && fread(nn_ow, 2, 2 * (size_t)h, f) == 2 * (size_t)h &&
-             fread(&nn_ob, 4, 1, f) == 1 && fgetc(f) == EOF;
+        size_t n = (size_t)(NN_IN + 3) * h;
+        w = malloc(n * 2);
+        ok = w && fread(w, 2, n, f) == n && fread(&ob, 4, 1, f) == 1 && fgetc(f) == EOF && nn_set(h, w, ob);
     }
+    free(w);
     fclose(f);
     if (!ok) { printf("info string bad network file %s: hand-written evaluation\n", path); return; }
-    nn_h = h;
-    nn_refresh(hply);
     printf("info string network %s, %d hidden units\n", path, h);
+}
+
+static void nn_configure(void) {
+    if (!opt_usenet) { nn_h = 0; printf("info string hand-written evaluation\n"); }
+    else if (opt_evalfile[0]) nn_load(opt_evalfile);
+    else if (nn_set(NN_DEFAULT_H, nn_default_w, NN_DEFAULT_OB))
+        printf("info string network %s (built in), %d hidden units\n", NN_DEFAULT_NAME, nn_h);
 }
 
 static int set_fen(const char *fen) {
@@ -352,16 +408,12 @@ static int make_move(int m) {
     key ^= z_side;
     hist[++hply] = key;
     if (attacked(ksq[side ^ 1], side)) { unmake_move(); return 0; }
-    if (nn_h) { /* new hidden layer = previous one, minus the pieces that left squares, plus the ones that arrived */
-        memcpy(NN_ACC(hply, 0), NN_ACC(hply - 1, 0), 2 * nn_h * sizeof(int16_t));
-        nn_feature(hply, p, f, -1);
-        nn_feature(hply, board[t], t, 1);
-        if (cap) nn_feature(hply, cap, (fl & F_EP) ? t + (side == BLACK ? -16 : 16) : t, -1);
+    if (nn_h) {
         if (fl & F_CASTLE) {
             int rf = t > f ? f + 3 : f - 4, rt = t > f ? f + 1 : f - 1;
-            nn_feature(hply, board[rt], rf, -1);
-            nn_feature(hply, board[rt], rt, 1);
-        }
+            nn_move(hply, p, f, board[rt], rf, board[t], t, board[rt], rt);
+        } else
+            nn_move(hply, p, f, cap, (fl & F_EP) ? t + (side == BLACK ? -16 : 16) : t, board[t], t, 0, 0);
     }
     return 1;
 }
@@ -1201,9 +1253,9 @@ static void cmd_setoption(const char *line) {
     }
     else if (!strncmp(name, "EvalFile", 8)) {
         snprintf(opt_evalfile, sizeof opt_evalfile, "%s", strcmp(value, "<empty>") ? value : "");
-        if (opt_evalfile[0]) nn_load(opt_evalfile);
-        else { nn_h = 0; printf("info string hand-written evaluation\n"); }
+        nn_configure();
     }
+    else if (!strncmp(name, "UseNetwork", 10)) { opt_usenet = !strncmp(value, "true", 4); nn_configure(); }
     else if (!strncmp(name, "Hash", 4)) { opt_hash = atoi(value); if (opt_hash < 1) opt_hash = 1; if (opt_hash > 1024) opt_hash = 1024; tt_alloc(opt_hash); }
 }
 
@@ -1216,6 +1268,7 @@ int main(int argc, char **argv) {
     if (!rng_state) rng_state = 1;
     tt_alloc(opt_hash);
     set_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+    nn_set(NN_DEFAULT_H, nn_default_w, NN_DEFAULT_OB); /* silent: a GUI expects nothing before "uci" */
     if (argc > 1 && !strcmp(argv[1], "bench")) { /* "kestrel bench [depth]" for testing tools */
         cmd_bench(argc > 2 ? atoi(argv[2]) : 9);
         return 0;
@@ -1232,6 +1285,7 @@ int main(int argc, char **argv) {
             printf("option name OwnBook type check default true\n");
             printf("option name BookFile type string default <empty>\n");
             printf("option name EvalFile type string default <empty>\n");
+            printf("option name UseNetwork type check default true\n");
             printf("uciok\n");
         } else if (!strcmp(line, "isready")) printf("readyok\n");
         else if (!strncmp(line, "setoption", 9)) { stop_search(); cmd_setoption(line); }

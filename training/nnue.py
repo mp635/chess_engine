@@ -4,6 +4,7 @@
     nnue.py train DATASET_DIR [--hidden 128] [--epochs 30] [--lr 1e-3] [--batch 16384] [--init NET.pt] [--resume]
     nnue.py export RUN_DIR             -> RUN_DIR/kestrel.nnue (integer weights the engine loads with EvalFile)
     nnue.py check RUN_DIR --engine ./kestrel   integer inference here must match the engine's "eval" exactly
+    nnue.py embed NET.nnue             -> nnue_default.h, the network built into the engine (then rebuild it)
 
 Network: 768 inputs (own/their piece type x square, seen from the side to move and from the other side), a hidden
 layer of --hidden units per side shared by both sides, clipped ReLU, one output. Output x 400 = centipawns.
@@ -191,6 +192,24 @@ def export(run):
     print(f"exported {path}: 768 -> {h} x 2 -> 1, {params} parameters")
 
 
+def embed(path, out):
+    """Write the network as a C header; engine.c includes it as its default network."""
+    b = open(path, "rb").read()
+    h = struct.unpack("<i", b[4:8])[0]
+    w = np.frombuffer(b[8:-4], "<i2")
+    if b[:4] != b"KNN1" or w.size != (768 + 3) * h:
+        sys.exit(f"{path} is not a Kestrel network")
+    name = os.path.splitext(os.path.basename(path))[0]
+    rows = (", ".join(map(str, w[i:i + 20])) for i in range(0, w.size, 20))
+    with open(out, "w") as f:
+        f.write(f"/* Built-in network {name} (768 -> {h} x 2 -> 1), written by: training/nnue.py embed {os.path.basename(path)}\n"
+                f"   Do not edit. Weights: features [768][{h}], feature biases [{h}], output [{2 * h}]. */\n"
+                f'#define NN_DEFAULT_NAME "{name}"\n#define NN_DEFAULT_H {h}\n'
+                f"#define NN_DEFAULT_OB {struct.unpack('<i', b[-4:])[0]}\n"
+                "static const int16_t nn_default_w[] = {\n" + ",\n".join(rows) + "\n};\n")
+    print(f"wrote {out}: network {name}, {h} hidden units")
+
+
 def int_eval(q, epd):
     """The engine's integer arithmetic, in numpy."""
     h, ftw, ftb, ow, ob = q
@@ -250,11 +269,16 @@ def main(argv=None):
     c.add_argument("dataset")
     c.add_argument("--engine", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kestrel"))
     c.add_argument("--n", type=int, default=300)
+    c = sub.add_parser("embed")
+    c.add_argument("net")
+    c.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "nnue_default.h"))
     a = p.parse_args(argv)
     if a.cmd == "train":
         cmd_train(a)
     elif a.cmd == "export":
         export(a.run)
+    elif a.cmd == "embed":
+        embed(a.net, a.out)
     else:
         cmd_check(a)
 
