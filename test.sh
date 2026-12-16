@@ -15,6 +15,8 @@ check "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8" 4 2103487
 
 best=$(printf 'position fen 6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1\ngo depth 4\n' | $E | grep bestmove)
 if [ "$best" = "bestmove a1a8" ]; then echo "ok   finds back-rank mate"; else echo "FAIL mate: $best"; fail=1; fi
+best=$(printf 'setoption name Threads value 4\nposition fen 6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1\ngo depth 8\n' | $E | grep bestmove)
+if [ "$best" = "bestmove a1a8" ]; then echo "ok   finds back-rank mate with 4 threads"; else echo "FAIL 4 threads: $best"; fail=1; fi
 net=$(printf 'setoption name UseNetwork value true\nquit\n' | $E)
 case "$net" in *"(built in)"*) echo "ok   built-in network loads" ;; *) echo "FAIL built-in network: $net"; fail=1 ;; esac
 see() { # fen move expected (piece values 100/320/330/500/900)

@@ -99,6 +99,7 @@ go movetime 2000
 | `UCI_LimitStrength`, `UCI_Elo` | Play at a chosen strength (400–2200) |
 | `OwnBook`, `BookFile` | Use the opening book, or another Polyglot book file |
 | `Hash` | Memory for remembered positions, in MB |
+| `Threads` | CPU threads to search with (Linux; Windows and macOS builds use 1) |
 | `UseNetwork` | Evaluate with the built-in neural network (default) or, when false, the hand-written evaluation |
 | `EvalFile` | Use another network file instead of the built-in one |
 

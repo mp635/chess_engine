@@ -50,15 +50,25 @@ enum { F_CAP = 1, F_EP = 2, F_CASTLE = 4, F_DOUBLE = 8 };
 #define MATE_BOUND (MATE - MAXPLY)
 #define MAXPV 10
 
+/* Search threads keep their own copy of the position and search tables (Lazy SMP); the hash table is shared.
+   shortcut: thread-local storage is slow on Windows and macOS, so those builds stay on one thread. */
+#if defined(_WIN32) || defined(__APPLE__)
+#define TLS
+#define MAXTHREADS 1
+#else
+#define TLS _Thread_local
+#define MAXTHREADS 64
+#endif
+
 /* ---------------- position ---------------- */
 
-static int board[128], side, ep = -1, castle, fifty, ksq[2];
-static uint64_t key;
+static TLS int board[128], side, ep = -1, castle, fifty, ksq[2];
+static TLS uint64_t key;
 
 typedef struct { int move, captured, castle, ep, fifty; uint64_t key; } Undo;
-static Undo undo[MAXHIST];
-static uint64_t hist[MAXHIST];
-static int hply;
+static TLS Undo undo[MAXHIST];
+static TLS uint64_t hist[MAXHIST];
+static TLS int hply;
 
 static uint64_t z_piece[16][128], z_castle[16], z_ep[128], z_side;
 static int castle_mask[128];
@@ -111,7 +121,8 @@ static uint64_t compute_key(void) {
 #define NN_QB 64
 #define NN_SCALE 400
 static int nn_h; /* hidden units per side; 0 = no network loaded */
-static int16_t *nn_ftw, *nn_ftb, *nn_ow, *nn_acc; /* nn_acc: [MAXHIST][2][nn_h], one entry per game ply */
+static int16_t *nn_ftw, *nn_ftb, *nn_ow;
+static TLS int16_t *nn_acc; /* nn_acc: [MAXHIST][2][nn_h], one entry per game ply */
 static int32_t nn_ob;
 static char opt_evalfile[1024];
 static int opt_usenet = 1;
@@ -635,12 +646,13 @@ static int tt_hashfull(void) {
 
 static atomic_int stop_flag;
 static int64_t start_ms, time_limit_ms, soft_ms, node_limit;
-static int64_t nodes;
-static int seldepth;
-static int pv[MAXPLY + 1][MAXPLY + 1], pv_len[MAXPLY + 1];
-static int killers[MAXPLY + 1][2];
-static int history[16][128];
-static int excluded[MAXPV], n_excluded;
+static TLS int64_t nodes;
+static TLS int seldepth, is_helper;
+static TLS int pv[MAXPLY + 1][MAXPLY + 1], pv_len[MAXPLY + 1];
+static TLS int killers[MAXPLY + 1][2];
+static TLS int history[16][128];
+static TLS int excluded[MAXPV], n_excluded;
+static int opt_threads = 1;
 static int have_result;
 
 static int64_t now_ms(void) {
@@ -650,7 +662,7 @@ static int64_t now_ms(void) {
 }
 
 static void check_limits(void) {
-    if (!have_result) return; /* always finish depth 1 so there is a move to play */
+    if (!have_result || is_helper) return; /* always finish depth 1 so there is a move to play */
     if ((time_limit_ms && now_ms() - start_ms >= time_limit_ms) || (node_limit && nodes >= node_limit))
         stop_flag = 1;
 }
@@ -820,7 +832,7 @@ static int search(int alpha, int beta, int depth, int ply, int do_null) {
 
     int list[MAXMOVES], scores[MAXMOVES], n = gen_moves(list, 0);
     for (int i = 0; i < n; i++) scores[i] = move_score(list[i], tt_move, ply);
-    int legal = 0, quiets = 0, best = -INF, best_move = 0, old_alpha = alpha;
+    int legal = 0, quiets = 0, best = -INF, best_move = 0, old_alpha = alpha, tried[64], n_tried = 0;
 
     for (int i = 0; i < n; i++) {
         pick_next(list, scores, n, i);
@@ -835,9 +847,12 @@ static int search(int alpha, int beta, int depth, int ply, int do_null) {
             if (depth <= 4 && quiets >= 3 + depth * depth) continue; /* late move pruning */
             if (depth <= 3 && ev + 100 + 100 * depth <= alpha) continue; /* futility pruning */
         }
+        if (!is_pv && !check && legal && best > -MATE_BOUND && depth <= 6 && !M_PROMO(m)
+            && scores[i] < (quiet ? 1 << 20 : 0) && see(m) < (quiet ? -60 * depth : -100 * depth)) continue;
         if (!make_move(m)) continue;
         legal++;
         quiets += quiet;
+        if (quiet && n_tried < 64) tried[n_tried++] = m;
         if (legal == 1) {
             score = -search(-beta, -alpha, depth - 1, ply + 1, 1);
         } else {
@@ -866,6 +881,11 @@ static int search(int alpha, int beta, int depth, int ply, int do_null) {
                         if (killers[ply][0] != m) { killers[ply][1] = killers[ply][0]; killers[ply][0] = m; }
                         int *h = &history[board[M_FROM(m)]][M_TO(m)];
                         *h += depth * depth;
+                        for (int k = 0; k < n_tried - 1; k++) {
+                            int *o = &history[board[M_FROM(tried[k])]][M_TO(tried[k])];
+                            *o -= depth * depth;
+                            if (*o < -700000) *o = -700000;
+                        }
                         if (*h > 700000)
                             for (int a = 0; a < 16; a++) for (int b = 0; b < 128; b++) history[a][b] /= 2;
                     }
@@ -996,6 +1016,32 @@ static void print_score(int s) {
     else printf("score cp %d", s);
 }
 
+/* The position and move-ordering history the UCI thread hands to every search thread. */
+static struct { int board[128], side, ep, castle, fifty, ksq[2], hply, history[16][128]; uint64_t key; Undo undo[MAXHIST]; uint64_t hist[MAXHIST]; } root;
+
+static void root_save(void) {
+    memcpy(root.board, board, sizeof board); memcpy(root.ksq, ksq, sizeof ksq);
+    root.side = side; root.ep = ep; root.castle = castle; root.fifty = fifty; root.hply = hply; root.key = key;
+    memcpy(root.undo, undo, (size_t)(hply + 1) * sizeof *undo); memcpy(root.hist, hist, (size_t)(hply + 1) * sizeof *hist);
+}
+
+static void root_load(void) {
+    memcpy(board, root.board, sizeof board); memcpy(ksq, root.ksq, sizeof ksq);
+    side = root.side; ep = root.ep; castle = root.castle; fifty = root.fifty; hply = root.hply; key = root.key;
+    memcpy(undo, root.undo, (size_t)(hply + 1) * sizeof *undo); memcpy(hist, root.hist, (size_t)(hply + 1) * sizeof *hist);
+    memcpy(history, root.history, sizeof history);
+    if (nn_h && (nn_acc = malloc((size_t)MAXHIST * 2 * nn_h * 2))) nn_refresh(hply);
+}
+
+/* Lazy SMP helper: searches the same root with a full window until the main thread stops, filling the shared hash table. */
+static void *helper(void *arg) {
+    root_load();
+    is_helper = 1;
+    for (int depth = 1 + (int)(intptr_t)arg % 2; depth < MAXPLY && !stop_flag; depth++) search(-INF, INF, depth, 0, 1);
+    free(nn_acc);
+    return NULL;
+}
+
 static void *think(void *arg) {
     (void)arg;
     tt_gen = (uint8_t)((tt_gen + 1) & 63);
@@ -1027,6 +1073,10 @@ static void *think(void *arg) {
     for (int a = 0; a < 16; a++) for (int b = 0; b < 128; b++) history[a][b] /= 8;
     nodes = 0;
     have_result = 0;
+    int n_helpers = opt_limit || !legal ? 0 : opt_threads - 1;
+    pthread_t helpers[MAXTHREADS];
+    memcpy(root.history, history, sizeof history);
+    for (int i = 0; i < n_helpers; i++) pthread_create(&helpers[i], NULL, helper, (void *)(intptr_t)(i + 1));
 
     for (int depth = 1; depth <= max_depth && legal; depth++) {
         seldepth = 0;
@@ -1081,10 +1131,26 @@ static void *think(void *arg) {
         struct timespec ts = {0, 1000000};
         nanosleep(&ts, NULL);
     }
+    if (n_helpers) {
+        stop_flag = 1;
+        for (int i = 0; i < n_helpers; i++) pthread_join(helpers[i], NULL);
+    }
     char buf[6];
     move_str(best, buf);
     if (!quiet) printf("bestmove %s\n", buf);
     fflush(stdout);
+    return NULL;
+}
+
+static void *search_main(void *arg) {
+#if MAXTHREADS > 1 /* this thread has its own position: copy it in, keep the history for the next move */
+    root_load();
+    think(arg);
+    memcpy(root.history, history, sizeof history);
+    free(nn_acc);
+#else
+    think(arg);
+#endif
     return NULL;
 }
 
@@ -1112,8 +1178,8 @@ static void cmd_go(const char *line) {
     time_limit_ms = soft_ms = 0;
     if (movetime) { time_limit_ms = movetime > 60 ? movetime - 30 : movetime; soft_ms = time_limit_ms / 2; }
     else if (t) {
-        /* soft: no new iteration after it; hard: abort the search */
-        soft_ms = (t / (mtg ? mtg + 1 : 30) + inc * 3 / 4) / 2;
+        /* soft: no new iteration after it; hard: abort the search. About 1/28 of the clock: tested against 1/40 and 1/60 */
+        soft_ms = (t / (mtg ? mtg + 1 : 20) + inc * 3 / 4) * 7 / 10;
         time_limit_ms = soft_ms * 5;
         if (time_limit_ms > t / 3) time_limit_ms = t / 3;
         if (time_limit_ms > 60) time_limit_ms -= 30;
@@ -1123,7 +1189,8 @@ static void cmd_go(const char *line) {
     if (go_infinite) time_limit_ms = soft_ms = 0;
     stop_flag = 0;
     searching = 1;
-    pthread_create(&search_thread, NULL, think, NULL);
+    root_save();
+    pthread_create(&search_thread, NULL, search_main, NULL);
 }
 
 static uint64_t perft(int depth) {
@@ -1158,8 +1225,8 @@ static const char *bench_fens[] = {
 static void *think(void *arg);
 
 static void cmd_bench(int depth) {
-    int saved[3] = {opt_ownbook, opt_multipv, opt_limit};
-    opt_ownbook = 0; opt_multipv = 1; opt_limit = 0; quiet = 1;
+    int saved[4] = {opt_ownbook, opt_multipv, opt_limit, opt_threads};
+    opt_ownbook = 0; opt_multipv = 1; opt_limit = 0; opt_threads = 1; quiet = 1;
     uint64_t total = 0;
     int64_t t0 = now_ms();
     for (size_t i = 0; i < sizeof bench_fens / sizeof *bench_fens; i++) {
@@ -1172,7 +1239,7 @@ static void cmd_bench(int depth) {
         total += (uint64_t)nodes;
     }
     int64_t ms = now_ms() - t0;
-    quiet = 0; opt_ownbook = saved[0]; opt_multipv = saved[1]; opt_limit = saved[2];
+    quiet = 0; opt_ownbook = saved[0]; opt_multipv = saved[1]; opt_limit = saved[2]; opt_threads = saved[3];
     printf("Nodes searched: %llu\nNodes/second: %lld\nTime (ms): %lld\n", (unsigned long long)total,
            (long long)(ms ? (int64_t)total * 1000 / ms : 0), (long long)ms);
     fflush(stdout);
@@ -1256,6 +1323,7 @@ static void cmd_setoption(const char *line) {
         nn_configure();
     }
     else if (!strncmp(name, "UseNetwork", 10)) { opt_usenet = !strncmp(value, "true", 4); nn_configure(); }
+    else if (!strncmp(name, "Threads", 7)) { opt_threads = atoi(value); if (opt_threads < 1) opt_threads = 1; if (opt_threads > MAXTHREADS) opt_threads = MAXTHREADS; }
     else if (!strncmp(name, "Hash", 4)) { opt_hash = atoi(value); if (opt_hash < 1) opt_hash = 1; if (opt_hash > 1024) opt_hash = 1024; tt_alloc(opt_hash); }
 }
 
@@ -1279,6 +1347,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "uci")) {
             printf("id name %s\nid author %s\n", ENGINE_NAME, ENGINE_AUTHOR);
             printf("option name Hash type spin default 16 min 1 max 1024\n");
+            printf("option name Threads type spin default 1 min 1 max %d\n", MAXTHREADS);
             printf("option name MultiPV type spin default 1 min 1 max %d\n", MAXPV);
             printf("option name UCI_LimitStrength type check default false\n");
             printf("option name UCI_Elo type spin default 1500 min 400 max 2200\n");

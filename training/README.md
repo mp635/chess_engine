@@ -11,7 +11,7 @@ positions after the games. It never chooses Kestrel's moves.
 | 2. Collect the bot's Lichess games | Implemented. Tested offline against API-shaped fixtures; not yet run against lichess.org |
 | 3. Offline mistake analysis (Stockfish + Kestrel's own eval) | Implemented and tested |
 | 4. Dataset: Lichess eval DB import, dedup, validation, versioned splits | Implemented and tested (live stream of the Lichess eval DB: 20,000 positions in 4 s) |
-| 5. NNUE: C inference + PyTorch trainer | Implemented and tested: engine and trainer agree exactly. Four networks tried. With the faster network code, n3 (+40 Elo) and n4 (+46 Elo) beat the hand-written evaluation |
+| 5. NNUE: C inference + PyTorch trainer | Implemented and tested: engine and trainer agree exactly. Four networks tried. With the faster network code, n3 (+40 Elo) and n4 (+46 Elo) beat the hand-written evaluation; n5 beats n3 by +88 ± 31 |
 | 6. Candidate vs deployed network (fastchess SPRT) | Planned. `benchmarks/sprt.sh` already does the match part |
 | 7. Safe deployment between games, rollback | Planned |
 | 8. Self-play data (Kestrel vs Kestrel, positions labelled by Stockfish) | Implemented and tested; 21,000 games so far (2.03M positions) |

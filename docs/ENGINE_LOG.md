@@ -254,3 +254,33 @@ second.
 - **Change:** `nnue_default.h` holds n3's weights (written by `training/nnue.py embed`) and the engine loads it
   at start, with no file to find. `UseNetwork false` gives the hand-written evaluation back; `EvalFile` still
   loads another network. `bench` node counts: built-in n3 815141, the same as n3 loaded from its file.
+
+## n5: trained on more self-play and the bot's own games
+
+- **Data:** 6,900 more self-play games with n3, 4M more Lichess evaluations and 16,119 positions from
+  KestrelEngineBot's games, labelled by Stockfish. Dataset exported with up to 15M positions.
+- **Training:** 128 hidden units, 30 epochs, resumed from n3. Validation loss 0.0122 at the end.
+  The engine and trainer agree on all 358 check positions.
+- **SPRT n5 vs n3** (5+0.05): **H1 accepted** after 398 games, +201 =95 −102, Elo **+88 ± 31**, LLR 2.89.
+
+## Overnight search tests (multi-thread search, time use, move ordering, pruning)
+
+All SPRT [0, 10], 5+0.05, both sides on network n5, Hash 16; each change against the engine before it.
+
+| Change | Games | W / D / L | Elo | Result |
+|---|---|---|---|---|
+| `Threads 4` vs 1 (new multi-thread search, Lazy SMP) | 246 | 121 / 93 / 32 | **+132 ± 32** | H1 accepted |
+| Hash table in quiescence search | 1,200 | 353 / 513 / 334 | +6 ± 14 | no decision, left out |
+| History penalty for quiet moves that fail | 1,200 | 387 / 483 / 330 | +17 ± 14 | no decision alone |
+| SEE pruning of losing moves near the leaves | 1,200 | 379 / 496 / 325 | +16 ± 15 | no decision alone |
+| Countermove ordering | 1,200 | 346 / 532 / 322 | +7 ± 15 | no decision, left out |
+| History penalty + SEE pruning together | 454 | 175 / 187 / 92 | **+64 ± 24** | H1 accepted |
+| More time per move: 1/40 of the clock instead of 1/60 | 680 | 249 / 268 / 163 | **+44 ± 20** | H1 accepted |
+| 1/28 of the clock vs 1/40 | 1,682 | 532 / 713 / 437 | **+20 ± 13** | H1 accepted |
+
+- **Threads:** new UCI option `Threads` (default 1). Helper threads search the same position and share the
+  hash table. Position and search tables are thread-local, so Windows and macOS builds, where that is slow,
+  stay on one thread. `bench` (always one thread) is unchanged by the threads code: 815141 nodes.
+- **Kept:** threads, history penalty, SEE pruning, 1/28 time use. `bench`: 756721 nodes.
+- **All kept changes vs the engine before tonight,** both on one thread: 300 games, +143 =105 −52,
+  **+109 ± 32**, H1 accepted. The 4-thread gain (+132 above) comes on top when the bot uses `Threads 4`.
