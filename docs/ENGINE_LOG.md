@@ -284,3 +284,10 @@ All SPRT [0, 10], 5+0.05, both sides on network n5, Hash 16; each change against
 - **Kept:** threads, history penalty, SEE pruning, 1/28 time use. `bench`: 756721 nodes.
 - **All kept changes vs the engine before tonight,** both on one thread: 300 games, +143 =105 −52,
   **+109 ± 32**, H1 accepted. The 4-thread gain (+132 above) comes on top when the bot uses `Threads 4`.
+
+## Pondering
+
+- Kestrel now thinks on the opponent's time: `go ponder` searches without a clock, `ponderhit` starts the
+  clock with the limits from that `go`, `stop` ends it. `bestmove` names the expected reply (`ponder ...`).
+  Option `Ponder` is listed for GUIs. In lichess-bot set `ponder: true`.
+- Strength not measured yet: fastchess cannot ponder; a python-chess match (the library lichess-bot uses) is queued.

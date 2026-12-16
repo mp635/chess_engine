@@ -100,6 +100,7 @@ go movetime 2000
 | `OwnBook`, `BookFile` | Use the opening book, or another Polyglot book file |
 | `Hash` | Memory for remembered positions, in MB |
 | `Threads` | CPU threads to search with (Linux; Windows and macOS builds use 1) |
+| `Ponder` | Lets a GUI or lichess-bot have Kestrel think on the opponent's time (`go ponder`, `ponderhit`) |
 | `UseNetwork` | Evaluate with the built-in neural network (default) or, when false, the hand-written evaluation |
 | `EvalFile` | Use another network file instead of the built-in one |
 

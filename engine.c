@@ -1005,7 +1005,9 @@ static int book_pick(int verbose) {
 /* ---------------- UCI driver ---------------- */
 
 static int opt_multipv = 1, opt_limit = 0, opt_elo = 1500, opt_hash = 16;
-static int go_depth, go_infinite;
+static int go_depth;
+static atomic_int go_infinite; /* also set while pondering, until "ponderhit" */
+static int64_t ponder_ms[2]; /* hard and soft limits to use from "ponderhit" on */
 static int quiet; /* bench: no info/bestmove output */
 static pthread_t search_thread;
 static int searching;
@@ -1056,7 +1058,7 @@ static void *think(void *arg) {
             return NULL;
         }
     }
-    int res_move[MAXPV] = {0}, res_score[MAXPV] = {0};
+    int res_move[MAXPV] = {0}, res_score[MAXPV] = {0}, ponder_move = 0;
     int list[MAXMOVES], n = gen_moves(list, 0), legal = 0;
     for (int i = 0; i < n; i++) if (make_move(list[i])) { legal++; unmake_move(); }
 
@@ -1095,6 +1097,7 @@ static void *think(void *arg) {
             if (stop_flag) break;
             res_move[k] = pv[0][0];
             res_score[k] = score;
+            if (k == 0) ponder_move = pv_len[0] > 1 ? pv[0][1] : 0;
             have_result = 1;
             int64_t ms = now_ms() - start_ms;
             if (quiet) continue;
@@ -1135,9 +1138,11 @@ static void *think(void *arg) {
         stop_flag = 1;
         for (int i = 0; i < n_helpers; i++) pthread_join(helpers[i], NULL);
     }
-    char buf[6];
+    char buf[6], pbuf[6];
     move_str(best, buf);
-    if (!quiet) printf("bestmove %s\n", buf);
+    move_str(ponder_move, pbuf);
+    if (!quiet && best == res_move[0] && ponder_move) printf("bestmove %s ponder %s\n", buf, pbuf);
+    else if (!quiet) printf("bestmove %s\n", buf);
     fflush(stdout);
     return NULL;
 }
@@ -1187,6 +1192,11 @@ static void cmd_go(const char *line) {
         if (soft_ms > time_limit_ms) soft_ms = time_limit_ms;
     }
     if (go_infinite) time_limit_ms = soft_ms = 0;
+    if (strstr(line, " ponder")) { /* think on the opponent's time; the clock starts at "ponderhit" */
+        ponder_ms[0] = time_limit_ms; ponder_ms[1] = soft_ms;
+        time_limit_ms = soft_ms = 0;
+        go_infinite = 1;
+    }
     stop_flag = 0;
     searching = 1;
     root_save();
@@ -1347,6 +1357,7 @@ int main(int argc, char **argv) {
         if (!strcmp(line, "uci")) {
             printf("id name %s\nid author %s\n", ENGINE_NAME, ENGINE_AUTHOR);
             printf("option name Hash type spin default 16 min 1 max 1024\n");
+            printf("option name Ponder type check default false\n");
             printf("option name Threads type spin default 1 min 1 max %d\n", MAXTHREADS);
             printf("option name MultiPV type spin default 1 min 1 max %d\n", MAXPV);
             printf("option name UCI_LimitStrength type check default false\n");
@@ -1363,6 +1374,7 @@ int main(int argc, char **argv) {
         else if (!strncmp(line, "go perft", 8)) { stop_search(); cmd_perft(atoi(line + 8)); }
         else if (!strncmp(line, "go", 2)) { stop_search(); cmd_go(line); }
         else if (!strcmp(line, "stop")) stop_search();
+        else if (!strcmp(line, "ponderhit")) { start_ms = now_ms(); time_limit_ms = ponder_ms[0]; soft_ms = ponder_ms[1]; go_infinite = 0; }
         else if (!strcmp(line, "book")) { stop_search(); book_pick(1); fflush(stdout); }
         else if (!strncmp(line, "bench", 5)) { stop_search(); cmd_bench(atoi(line + 5) > 0 ? atoi(line + 5) : 9); }
         else if (!strcmp(line, "legal")) { stop_search(); cmd_legal(); }
