@@ -1,12 +1,13 @@
 # A chess engine
 
-Kestrel is a chess program you can play against.As well as,it analyses your games . It runs offline on Windows, macOS and Linux.
+Kestrel is a chess program you can play against, and it analyses your games. It runs offline on Windows, macOS and Linux.
+It also plays online as [KestrelEngineBot](https://lichess.org/@/KestrelEngineBot) on Lichess.
 
 ![Kestrel reviewing the Opera Game](screenshot.png)
 
 ## Install
 
-Download the file for your computer from the [latest release](https://github.com/mp635/chess_engine.c/releases/latest).
+Download the file for your computer from the [latest release](https://github.com/mp635/chess_engine/releases/latest).
 
 | Your computer | Download | Then |
 |---|---|---|
@@ -68,9 +69,21 @@ Kestrel 1.1.0 played 200 games against Stockfish 19 at each of two fixed strengt
 That places Kestrel 1.1.0 at about **2610 ± 35** on Stockfish's strength scale. It is a computer-vs-computer
 number and can't be compared with a FIDE or Lichess rating.
 
-Since then, two engine changes have each beaten the version before them in a test match: +46 ± 20 and
-+80 ± 25 Elo. Every test, including the ideas that failed, is in [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md). The
-neural-network evaluation that replaced the hand-written one scored +40 ± 21 Elo against it.
+Since then, every change has had to beat the version before it in a test match (Elo differences, 95% range):
+
+| Change | Elo |
+|---|---|
+| Two search changes after 1.1.0 | +46 ± 20, +80 ± 25 |
+| Neural-network evaluation (n3) vs the hand-written one | +40 ± 21 |
+| Network n5 vs n3 | +88 ± 31 |
+| Search: history penalty, SEE pruning, more time per move (all together) | +109 ± 32 |
+| Multi-thread search: 4 threads vs 1 | +132 ± 32 |
+| Pondering (thinking on the opponent's time) | about +104 ± 41 |
+| Network n6 vs n5 | +57 ± 23 |
+| Network n7 vs n6 | +40 ± 19 |
+
+These are engine-vs-engine numbers at short time controls, not rating points on Lichess. Every test, including
+the ideas that failed, is in [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md).
 
 ## Use Kestrel in other chess apps
 
@@ -102,7 +115,7 @@ go movetime 2000
 | `Threads` | CPU threads to search with (Linux; Windows and macOS builds use 1) |
 | `Ponder` | Lets a GUI or lichess-bot have Kestrel think on the opponent's time (`go ponder`, `ponderhit`) |
 | `UseNetwork` | Evaluate with the built-in neural network (default) or, when false, the hand-written evaluation |
-| `EvalFile` | Use another network file instead of the built-in one |
+| `EvalFile` | Use another network file instead of the built-in one, e.g. `nnue/n7.nnue` (the strongest) |
 
 Extra commands: `d` shows the board, `legal` lists the legal moves, `book` lists the book moves, and
 `go perft N` counts the positions N moves deep.
@@ -112,8 +125,8 @@ Extra commands: `d` shows the board, `legal` lists the legal moves, `book` lists
 ```bash
 sudo pacman -S --needed base-devel git python tk python-pillow
 pip install --user --break-system-packages chess
-git clone https://github.com/mp635/chess_engine.c
-cd chess_engine.c
+git clone https://github.com/mp635/chess_engine
+cd chess_engine
 make install
 ```
 
@@ -132,13 +145,17 @@ Then open Kestrel from your app menu, or run `kestrel-chess`. If that command is
 - **Move generation** is checked with perft: counting every position a few moves deep and comparing with
   known correct totals.
 - **Search**: alpha-beta (PVS) with a transposition table, quiescence search, null-move pruning, late move
-  reductions, futility and late-move pruning, and aspiration windows.
+  reductions, futility and late-move pruning, aspiration windows, and history-based move ordering with a
+  penalty for quiet moves that fail. On Linux it can search with several threads (Lazy SMP: the threads share
+  one hash table), and it can think on the opponent's time (pondering).
 - **Static exchange evaluation (SEE)** works out whether a capture loses material. Losing captures are
   searched last, and skipped at the end of the search.
 - **Time management** uses a soft limit (don't start another iteration) and a hard limit (stop now). The
   soft limit shrinks when the best move stays the same and grows when it changes or the score drops.
 - **Evaluation**: a small neural network (NNUE: 768 inputs, 128 hidden units per side, 1 output), trained on
-  positions scored by Stockfish and built into the engine. The older hand-written evaluation (PeSTO
+  positions scored by Stockfish. The built-in network is n3; newer, stronger ones are in `nnue/` (load them
+  with `EvalFile`). Each new network is trained further from the previous one on its self-play games plus more
+  Lichess evaluations, and is kept only if it beats it. The older hand-written evaluation (PeSTO
   piece-square tables, mobility, king safety, pawn structure) is still there: set `UseNetwork` to false.
 - **Opening book** built from the Lichess opening database, weighted toward sound, popular lines.
 
@@ -165,6 +182,7 @@ freezing for more than 250 ms.
 | `pieces/` | Piece sets (SVG sources, PNGs, licences) and the script that renders them |
 | `docs/` | How game review works; the engine change log with every test result |
 | `benchmarks/` | Script for engine-vs-engine test matches |
+| `nnue/` | Trained networks n3–n7, loadable with `EvalFile` |
 | `training/` | Experimental: learning from games and training a neural-network evaluation ([training/README.md](training/README.md)) |
 | `assets/` | App icon |
 | `packaging/` | Building the downloadable apps: PyInstaller spec, Windows installer, Arch PKGBUILD |
@@ -179,6 +197,8 @@ freezing for more than 250 ms.
 - Evaluation tables: PeSTO by Ronald Friederich
 - Network training data: the [Lichess evaluation database](https://database.lichess.org/#evals) (CC0), and
   positions from Kestrel's own games scored by [Stockfish](https://stockfishchess.org) (GPLv3)
+- Developed with help from [Claude Code](https://claude.com/claude-code), an AI coding assistant. Commits it
+  helped with say so in a `Co-Authored-By` line.
 - Full list, including bundled libraries: [CREDITS.txt](CREDITS.txt)
 
 ## Licence

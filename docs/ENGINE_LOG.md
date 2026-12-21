@@ -290,4 +290,22 @@ All SPRT [0, 10], 5+0.05, both sides on network n5, Hash 16; each change against
 - Kestrel now thinks on the opponent's time: `go ponder` searches without a clock, `ponderhit` starts the
   clock with the limits from that `go`, `stop` ends it. `bestmove` names the expected reply (`ponder ...`).
   Option `Ponder` is listed for GUIs. In lichess-bot set `ponder: true`.
-- Strength not measured yet: fastchess cannot ponder; a python-chess match (the library lichess-bot uses) is queued.
+- **Match:** pondering vs the same engine without it, 15+0.15, network n5, python-chess (the library
+  lichess-bot uses; fastchess cannot ponder). Stopped by a machine restart after 158 of 400 games:
+  +67 =70 −21, **+104 ± 41**. python-chess sends `stop` instead of `ponderhit`, so this measures only the warm
+  hash table from pondering; real `ponderhit` keeps the search going and should do at least as well.
+
+## n6 and n7: more self-play with the new search
+
+Both rounds: 7,000 self-play games with the previous network and the new search (about 667,000 positions,
+labelled by Stockfish), 4M more Lichess evaluations from the next unread part of the database, dataset
+exported with up to 20M positions, 20 epochs resumed from the previous network. The engine and trainer agree on
+all 358 check positions. SPRT [0, 10], 5+0.05, one thread.
+
+| Network | Training positions | Validation loss | Games | W / D / L | Elo |
+|---|---|---|---|---|---|
+| n6 vs n5 | 13.1M | 0.01216 | 524 | 212 / 185 / 127 | **+57 ± 23**, H1 accepted |
+| n7 vs n6 | 14.8M | 0.01152 | 710 | 235 / 322 / 153 | **+40 ± 19**, H1 accepted |
+
+The gain per round is shrinking (+88, +57, +40); a larger network is the likely next step. All networks are in
+`nnue/`; the built-in one is still n3.
