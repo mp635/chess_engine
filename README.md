@@ -82,6 +82,9 @@ Since then, every change has had to beat the version before it in a test match (
 | Network n6 vs n5 | +57 ± 23 |
 | Network n7 vs n6 | +40 ± 19 |
 | Network n8 vs n7 | +18 ± 12 |
+| Network n10 vs n8 | +34 ± 17 |
+| Network n11 vs n10 | +9 ± 7 |
+| Network n12 vs n11 | +9 ± 7 |
 
 These are engine-vs-engine numbers at short time controls, not rating points on Lichess. Every test, including
 the ideas that failed, is in [docs/ENGINE_LOG.md](docs/ENGINE_LOG.md).
@@ -116,7 +119,7 @@ go movetime 2000
 | `Threads` | CPU threads to search with (Linux; Windows and macOS builds use 1) |
 | `Ponder` | Lets a GUI or lichess-bot have Kestrel think on the opponent's time (`go ponder`, `ponderhit`) |
 | `UseNetwork` | Evaluate with the built-in neural network (default) or, when false, the hand-written evaluation |
-| `EvalFile` | Use another network file instead of the built-in one, e.g. `nnue/n8.nnue` (the strongest) |
+| `EvalFile` | Use another network file instead of the built-in one, e.g. `nnue/n12.nnue` (the strongest) |
 
 Extra commands: `d` shows the board, `legal` lists the legal moves, `book` lists the book moves, and
 `go perft N` counts the positions N moves deep.
@@ -183,7 +186,7 @@ freezing for more than 250 ms.
 | `pieces/` | Piece sets (SVG sources, PNGs, licences) and the script that renders them |
 | `docs/` | How game review works; the engine change log with every test result |
 | `benchmarks/` | Script for engine-vs-engine test matches |
-| `nnue/` | Trained networks n3–n8, loadable with `EvalFile` |
+| `nnue/` | Trained networks n3–n8 and n10–n12, loadable with `EvalFile` |
 | `training/` | Experimental: learning from games and training a neural-network evaluation ([training/README.md](training/README.md)) |
 | `assets/` | App icon |
 | `packaging/` | Building the downloadable apps: PyInstaller spec, Windows installer, Arch PKGBUILD |

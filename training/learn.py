@@ -335,10 +335,21 @@ def cmd_export(a):
     """Sample the whole history (not just recent games), balanced over game phases, own games capped to a share."""
     con = db()
     rng = random.Random(a.seed)
-    # shortcut: loads every position into memory (fine to a few million), stream it in SQL beyond that
-    rows = con.execute("SELECT epd, cp, mate, best, source, phase FROM positions WHERE suspect=0").fetchall()
-    rows = [r for r in rows if quiet(r[0], r[3])]
-    rng.shuffle(rows)
+    # Only row ids are held and shuffled; positions are read in batches (all rows at once no longer fit in memory).
+    ids = [r[0] for r in con.execute("SELECT rowid FROM positions WHERE suspect=0")]
+    rng.shuffle(ids)
+
+    def rows_in_order():
+        for i in range(0, len(ids), 20000):
+            chunk = ids[i:i + 20000]
+            got = {r[0]: r[1:] for r in con.execute(
+                f"SELECT rowid, epd, cp, mate, best, source, phase FROM positions WHERE rowid IN ({','.join(map(str, chunk))})")}
+            for rid in chunk:
+                r = got[rid]
+                if quiet(r[0], r[3]):
+                    yield r
+
+    rows = rows_in_order()
     own_cap = int(a.max * a.share_own)
     per_phase = a.max // 3
     taken, own, by_phase, out = 0, 0, {}, {"train": [], "val": [], "test": []}

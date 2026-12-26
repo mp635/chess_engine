@@ -295,7 +295,7 @@ All SPRT [0, 10], 5+0.05, both sides on network n5, Hash 16; each change against
   +67 =70 −21, **+104 ± 41**. python-chess sends `stop` instead of `ponderhit`, so this measures only the warm
   hash table from pondering; real `ponderhit` keeps the search going and should do at least as well.
 
-## n6, n7 and n8: more self-play with the new search
+## n6–n8 and n10–n12: more self-play with the new search
 
 Each round: 7,000 self-play games with the previous network and the new search (about 667,000 positions,
 labelled by Stockfish), 4M more Lichess evaluations from the next unread part of the database, dataset
@@ -307,6 +307,13 @@ all 358 check positions. SPRT [0, 10], 5+0.05, one thread.
 | n6 vs n5 | 13.1M | 0.01216 | 524 | 212 / 185 / 127 | **+57 ± 23**, H1 accepted |
 | n7 vs n6 | 14.8M | 0.01152 | 710 | 235 / 322 / 153 | **+40 ± 19**, H1 accepted |
 | n8 vs n7 | 16.5M | 0.01104 | 1,786 | 572 / 737 / 477 | **+18 ± 12**, H1 accepted |
+| n10 vs n8 | 17.4M | 0.01092 | 914 | 310 / 383 / 221 | **+34 ± 17**, H1 accepted |
+| n11 vs n10 | 18.0M | 0.01083 | 4,448 | 1,275 / 2,018 / 1,155 | **+9 ± 7**, H1 accepted |
+| n12 vs n11 | 18.0M | 0.01082 | 4,656 | 1,291 / 2,195 / 1,170 | **+9 ± 7**, H1 accepted |
 
-The gain per round is shrinking (+88, +57, +40, +18); a larger network is the likely next step. All networks are in
-`nnue/`; the built-in one is still n3.
+n9 tried the larger network: 256 hidden units, widened from n8 so it started out equal to n8, trained on n8's
+data. Its validation loss was lower (0.01043), but it was no stronger: +1.5 ± 7.7 Elo over 4,760 games, stopped
+without a decision. It is about 15% slower per node, which cancels the better evaluation, so it was not kept.
+n10 went back to 128 units with another round of self-play and Lichess data, and gained +34; n11 and n12, one more round each, gained +9 each.
+
+Gains per round: +88, +57, +40, +18, +34, +9, +9. All networks are in `nnue/`; the built-in one is still n3.
