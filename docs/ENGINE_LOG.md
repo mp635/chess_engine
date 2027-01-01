@@ -295,7 +295,7 @@ All SPRT [0, 10], 5+0.05, both sides on network n5, Hash 16; each change against
   +67 =70 −21, **+104 ± 41**. python-chess sends `stop` instead of `ponderhit`, so this measures only the warm
   hash table from pondering; real `ponderhit` keeps the search going and should do at least as well.
 
-## n6–n8 and n10–n14: more self-play with the new search
+## n6–n8 and n10–n17: more self-play with the new search
 
 Each round: 7,000 self-play games with the previous network and the new search (about 667,000 positions,
 labelled by Stockfish), 4M more Lichess evaluations from the next unread part of the database, dataset
@@ -312,10 +312,13 @@ all 358 check positions. SPRT [0, 10], 5+0.05, one thread.
 | n12 vs n11 | 18.0M | 0.01082 | 4,656 | 1,291 / 2,195 / 1,170 | **+9 ± 7**, H1 accepted |
 | n13 vs n12 | 18.0M | 0.01076 | 5,066 | 1,410 / 2,372 / 1,284 | **+9 ± 7**, H1 accepted |
 | n14 vs n13 | 18.0M | 0.01078 | 3,188 | 878 / 1,536 / 774 | **+11 ± 8**, H1 accepted |
+| n15 vs n14 | 18.0M | 0.01073 | 3,560 | 992 / 1,685 / 883 | **+11 ± 8**, H1 accepted |
+| n16 vs n15 | 18.0M | 0.01067 | 3,948 | 992 / 1,949 / 1,007 | −1 ± 8, H0 accepted |
+| n17 vs n15 | 18.0M | 0.01070 | 1,358 | 397 / 653 / 308 | **+23 ± 14**, H1 accepted |
 
 n9 tried the larger network: 256 hidden units, widened from n8 so it started out equal to n8, trained on n8's
 data. Its validation loss was lower (0.01043), but it was no stronger: +1.5 ± 7.7 Elo over 4,760 games, stopped
 without a decision. It is about 15% slower per node, which cancels the better evaluation, so it was not kept.
-n10 went back to 128 units with another round of self-play and Lichess data, and gained +34; n11, n12 and n13, one more round each, gained +9 each; n14 gained +11.
+n10 went back to 128 units with another round of self-play and Lichess data, and gained +34; n11, n12 and n13, one more round each, gained +9 each; n14 and n15 gained +11 each. n16 was no stronger than n15, so n17 was trained from n15 again with one more round of data, and gained +23.
 
-Gains per round: +88, +57, +40, +18, +34, +9, +9, +9, +11. All networks are in `nnue/`; the built-in one is still n3.
+Gains per round: +88, +57, +40, +18, +34, +9, +9, +9, +11, +11, +23. All networks are in `nnue/`; the built-in one is still n3.
